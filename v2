@@ -1,12 +1,11 @@
-PacketSniffer v3 - DEGISEN 5 DOSYA (digerleri v2 ile ayni)
-  qml/components/StyledMenu.qml (47 satir)
-  qml/components/StyledMenuItem.qml (160 satir)
-  qml/components/AppMenuBar.qml (537 satir)
-  qml/components/HelpDialog.qml (415 satir)
-  qml/Main.qml (671 satir)
+PacketSniffer v4 - MENU BAR DUZELTMESI: DEGISEN 3 DOSYA
+(HelpDialog.qml ve Main.qml bir onceki v3 ile ayni)
+  qml/components/StyledMenu.qml (67 satir)
+  qml/components/StyledMenuItem.qml (173 satir)
+  qml/components/AppMenuBar.qml (557 satir)
 
 ================================================================================
-== qml/components/StyledMenu.qml  (47 satir)
+== qml/components/StyledMenu.qml  (67 satir)
 ================================================================================
 
 import QtQuick
@@ -46,20 +45,40 @@ Menu
         return false;
     }
 
+    // Menu cubugundaki basligin genisligi (AppMenuBar verir). Alt menulerde 0.
+    // Ust kenarin bu kismi cizilmez, baslik ile menu tek parca gorunur.
+    property real attachWidth: 0
+
     delegate: StyledMenuItem {}
 
-    background: Rectangle
+    background: Item
     {
         implicitWidth: root.menuWidth
-        color: "#181825"
-        border.color: "#45475a"
-        radius: 6
+
+        Rectangle
+        {
+            anchors.fill: parent
+            color: "#1e1e2e"
+            border.color: "#45475a"
+            // Cubuga bagli menu koseli, alt menuler hafif yuvarlak
+            radius: root.attachWidth > 0 ? 0 : 4
+        }
+        // Basligin altina gelen ust kenar parcasini kapat
+        Rectangle
+        {
+            visible: root.attachWidth > 0
+            x: 1
+            y: 0
+            width: root.attachWidth - 2
+            height: 1
+            color: "#1e1e2e"
+        }
     }
 }
 
 
 ================================================================================
-== qml/components/StyledMenuItem.qml  (160 satir)
+== qml/components/StyledMenuItem.qml  (173 satir)
 ================================================================================
 
 import QtQuick
@@ -78,6 +97,10 @@ MenuItem
     property color hintColor: "#6c7086"
     // Kirmizi tehlikeli islemler icin (Exit, Clear All...)
     property bool danger: false
+
+    // Onay kutulu satira tiklaninca menu kapanmaz, bu sinyal gelir (onTriggered yerine kullanilir).
+    // "checked" degistirilmez: deger ayardan baglidir, ayar degisince kutu kendiliginden guncellenir.
+    signal toggleRequested()
 
     // Alt menu basligi ise, alt menude onay kutusu istenmis mi (Window > Variable Manager gibi)
     readonly property bool hasSubToggle: root.subMenu !== null && root.subMenu.showToggle === true
@@ -197,6 +220,15 @@ MenuItem
         font.pixelSize: 12
     }
 
+    // Onay kutulu satirda tiklamayi yakala: MenuItem tetiklenmez, menu acik kalir
+    MouseArea
+    {
+        anchors.fill: parent
+        enabled: root.checkable && root.enabled
+        cursorShape: Qt.PointingHandCursor
+        onClicked: root.toggleRequested()
+    }
+
     background: Item
     {
         implicitWidth: 240
@@ -205,8 +237,8 @@ MenuItem
         {
             anchors.fill: parent
             anchors.bottomMargin: 1
-            radius: 4
-            color: root.highlighted ? "#26273a" : "transparent"
+            radius: 3
+            color: root.highlighted ? "#313244" : "transparent"
         }
         // Satir ayirici cizgi
         Rectangle
@@ -218,14 +250,14 @@ MenuItem
             anchors.leftMargin: 8
             anchors.rightMargin: 8
             height: 1
-            color: "#2a2b3d"
+            color: "#2b2c40"
         }
     }
 }
 
 
 ================================================================================
-== qml/components/AppMenuBar.qml  (537 satir)
+== qml/components/AppMenuBar.qml  (557 satir)
 ================================================================================
 
 import QtQuick
@@ -239,19 +271,10 @@ Rectangle
     id: root
     property var app: null
 
-    implicitHeight: 36
-    // Panellerden (#181825) biraz acik: cubuk oldugu belli olsun
-    color: "#232436"
+    implicitHeight: 32
+    // Klasik menu cubugu: panellerden (#181825) koyu
+    color: "#0d0d15"
 
-    // Ust ince parlak cizgi
-    Rectangle
-    {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        height: 1
-        color: "#2e2f45"
-    }
     // Alt cizgi
     Rectangle
     {
@@ -259,7 +282,7 @@ Rectangle
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: 1
-        color: "#45475a"
+        color: "#313244"
     }
 
     // Menulerde grup ayirici (satir cizgilerinden biraz daha belirgin). Gizlenince yer kaplamaz.
@@ -278,12 +301,12 @@ Rectangle
         }
     }
 
-    // Menu basliklari arasindaki dikey cizgi
+    // Sagdaki durum bolumlerinin arasindaki dikey cizgi
     component BarDivider: Rectangle
     {
         implicitWidth: 1
         implicitHeight: 16
-        color: "#45475a"
+        color: "#313244"
     }
 
     // 7. tiklamadan sonra once acik menuyu kapat, sonra PIN penceresini ac / moda don
@@ -301,29 +324,41 @@ Rectangle
     RowLayout
     {
         anchors.fill: parent
-        anchors.leftMargin: 4
+        anchors.leftMargin: 0
         anchors.rightMargin: 10
         spacing: 10
 
         MenuBar
         {
             id: menuBar
-            Layout.alignment: Qt.AlignVCenter
+            // Basliklar cubugun tam yuksekligini kaplar: acilan menu tam cubugun altina yapisir
+            Layout.fillHeight: true
+            padding: 0
+            spacing: 0
 
             background: Rectangle
             {
                 color: "transparent"
             }
 
-            // Basliklar arasi bosluk (ortasina dikey cizgi cekilir)
-            spacing: 9
-
             delegate: MenuBarItem
             {
                 id: barItem
-                implicitHeight: 26
+                implicitHeight: root.implicitHeight
                 leftPadding: 12
                 rightPadding: 12
+
+                // Basligin menusu acik mi (acikken baslik ve menu tek parca gorunur)
+                readonly property bool menuOpen: barItem.menu !== null && barItem.menu.visible
+
+                // Acilan menu basligin genisligini bilsin (ust cizgisini o kisimda cizmez)
+                Component.onCompleted:
+                {
+                    if (barItem.menu)
+                    {
+                        barItem.menu.attachWidth = Qt.binding(() => barItem.width);
+                    }
+                }
 
                 // Settings basligina 7 tiklama: developer moduna gecis (PIN ister) / kullanici moduna donus
                 onPressed:
@@ -337,26 +372,43 @@ Rectangle
                 contentItem: Text
                 {
                     text: barItem.text
-                    color: barItem.highlighted ? "#89b4fa" : "#cdd6f4"
+                    color: barItem.menuOpen ? "#cdd6f4" : (barItem.hovered ? "#cdd6f4" : "#a6adc8")
                     font.pixelSize: 12
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }
-                // Cubuktan biraz koyu buton gorunumu
-                background: Rectangle
+                // Acikken menuyle ayni renk ve cerceve (alt kenar acik), uzerine gelince hafif vurgu
+                background: Item
                 {
-                    implicitWidth: 56
-                    radius: 4
-                    color: barItem.highlighted ? "#313244" : (barItem.hovered ? "#24253a" : "#1a1b2a")
-                    border.color: barItem.highlighted ? "#585b70" : "#2e2f45"
-                    Behavior on color { ColorAnimation { duration: 100 } }
+                    implicitWidth: 44
 
-                    // Sonraki baslikla arasindaki dikey cizgi (Help'ten sonra yok)
-                    BarDivider
+                    Rectangle
                     {
-                        visible: barItem.menu !== helpMenu
-                        x: parent.width + 4
-                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.fill: parent
+                        visible: barItem.menuOpen
+                        color: "#1e1e2e"
+                        border.color: "#45475a"
+                    }
+                    // Alt kenari kapat: baslik menuye baglansin
+                    Rectangle
+                    {
+                        visible: barItem.menuOpen
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.leftMargin: 1
+                        anchors.rightMargin: 1
+                        height: 1
+                        color: "#1e1e2e"
+                    }
+                    Rectangle
+                    {
+                        anchors.fill: parent
+                        anchors.topMargin: 4
+                        anchors.bottomMargin: 4
+                        radius: 3
+                        visible: !barItem.menuOpen && barItem.hovered
+                        color: "#1e1e2e"
                     }
                 }
             }
@@ -384,7 +436,7 @@ Rectangle
                         text: qsTr("Only Visible Packets")
                         checkable: true
                         checked: root.app.appSettings.exportOnlyVisible
-                        onTriggered: root.app.appSettings.exportOnlyVisible = checked
+                        onToggleRequested: root.app.appSettings.exportOnlyVisible = !checked
                     }
                     StyledMenuItem
                     {
@@ -441,7 +493,7 @@ Rectangle
                             hintColor: root.app.isBusy(modelData.statKey) ? "#a6e3a1" : "#6c7086"
                             checkable: true
                             checked: modelData.id === root.app.currentAdapterId
-                            onTriggered: root.app.selectAdapter(modelData.id)
+                            onToggleRequested: root.app.selectAdapter(modelData.id)
                         }
                         onObjectAdded: (index, object) => networkMenu.insertItem(index, object)
                         onObjectRemoved: (index, object) => networkMenu.removeItem(object)
@@ -463,21 +515,21 @@ Rectangle
                         text: qsTr("Show Mismatches Only")
                         checkable: true
                         checked: root.app.appSettings.showMismatchesOnly
-                        onTriggered: root.app.appSettings.showMismatchesOnly = checked
+                        onToggleRequested: root.app.appSettings.showMismatchesOnly = !checked
                     }
                     StyledMenuItem
                     {
                         text: qsTr("Show OK Only")
                         checkable: true
                         checked: root.app.appSettings.showOkOnly
-                        onTriggered: root.app.appSettings.showOkOnly = checked
+                        onToggleRequested: root.app.appSettings.showOkOnly = !checked
                     }
                     StyledMenuItem
                     {
                         text: qsTr("Show Corrupted Only")
                         checkable: true
                         checked: root.app.appSettings.showCorruptedOnly
-                        onTriggered: root.app.appSettings.showCorruptedOnly = checked
+                        onToggleRequested: root.app.appSettings.showCorruptedOnly = !checked
                     }
                 }
 
@@ -490,7 +542,7 @@ Rectangle
                         text: qsTr("Checksum Control")
                         checkable: true
                         checked: root.app.appSettings.checksumEnabled
-                        onTriggered: root.app.appSettings.checksumEnabled = checked
+                        onToggleRequested: root.app.appSettings.checksumEnabled = !checked
                     }
                 }
 
@@ -535,7 +587,7 @@ Rectangle
                     text: root.app.developerMode ? qsTr("Rule Manager") : qsTr("Active Rules")
                     checkable: true
                     checked: root.app.showRuleManager
-                    onTriggered: root.app.setPanelVisible("showRuleManager", checked)
+                    onToggleRequested: root.app.setPanelVisible("showRuleManager", !checked)
                 }
 
                 // Soldaki kutu paneli ac/kapa, yazi alt menuyu acar
@@ -552,14 +604,14 @@ Rectangle
                         hint: qsTr("when there is room")
                         checkable: true
                         checked: root.app.appSettings.trackerLayout !== "stacked"
-                        onTriggered: root.app.appSettings.trackerLayout = "side"
+                        onToggleRequested: root.app.appSettings.trackerLayout = "side"
                     }
                     StyledMenuItem
                     {
                         text: qsTr("Stacked")
                         checkable: true
                         checked: root.app.appSettings.trackerLayout === "stacked"
-                        onTriggered: root.app.appSettings.trackerLayout = "stacked"
+                        onToggleRequested: root.app.appSettings.trackerLayout = "stacked"
                     }
                 }
 
@@ -576,7 +628,7 @@ Rectangle
                         hint: qsTr("follow newest")
                         checkable: true
                         checked: root.app.appSettings.autoScroll
-                        onTriggered: root.app.appSettings.autoScroll = checked
+                        onToggleRequested: root.app.appSettings.autoScroll = !checked
                     }
                     StyledMenu
                     {
@@ -602,7 +654,7 @@ Rectangle
                                 text: modelData.title
                                 checkable: true
                                 checked: root.app.appSettings[modelData.key]
-                                onTriggered: root.app.appSettings[modelData.key] = checked
+                                onToggleRequested: root.app.appSettings[modelData.key] = !checked
                             }
                             onObjectAdded: (index, object) => columnsMenu.insertItem(index, object)
                             onObjectRemoved: (index, object) => columnsMenu.removeItem(object)
@@ -615,7 +667,7 @@ Rectangle
                     text: qsTr("Package Details")
                     checkable: true
                     checked: root.app.showInspector
-                    onTriggered: root.app.setPanelVisible("showInspector", checked)
+                    onToggleRequested: root.app.setPanelVisible("showInspector", !checked)
                 }
 
                 StyledSeparator {}
@@ -762,1104 +814,6 @@ Rectangle
             ToolTip.visible: hovered
             ToolTip.delay: 500
             ToolTip.text: root.app.isCapturing ? qsTr("Stop capture (F5)") : qsTr("Start capture (F5)")
-        }
-    }
-}
-
-
-================================================================================
-== qml/components/HelpDialog.qml  (415 satir)
-================================================================================
-
-import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
-
-// Help menusundeki konular: solda basliklar, sagda aciklama ve ekran goruntuleri.
-// Her konu "blocks" listesinden olusur:
-//   { text: "..." }                    -> paragraf
-//   { img: "x.png", caption: "..." }   -> Assets/help/x.png (dosya yoksa hic gorunmez)
-//   { queries: true }                  -> filtre sorgu listesi (captureController.filterHelp())
-// devOnly: true olan konular sadece developer modunda listelenir.
-StyledDialog
-{
-    id: root
-    width: Math.min(900, parent ? parent.width - 80 : 900)
-    height: Math.min(620, parent ? parent.height - 80 : 620)
-    title: qsTr("Help")
-
-    // Main.qml'den gelir
-    property bool developerMode: false
-    property string currentKey: "start"
-
-    // Ekran goruntulerinin klasoru (CMake RESOURCES'a eklenmeli)
-    readonly property string kImageDir: "../../Assets/help/"
-
-    function openTopic(pKey)
-    {
-        root.currentKey = pKey;
-        root.open();
-    }
-
-    readonly property var topics: [
-        {
-            key: "start",
-            title: qsTr("Getting Started"),
-            blocks: [
-                { text: qsTr("1. Choose the network card in Settings > Network Interface. The current speed of every card is shown on its right. For traffic on the same computer use the loopback adapter. The selected card is remembered.") },
-                { img: "start_network.png", caption: qsTr("Settings > Network Interface") },
-                { text: qsTr("2. Press ▶ on the right side of the menu bar (or F5) to start capturing. While capturing the button turns into ■, press it again to stop. Next to it you see the selected card, its speed and the injection status.") },
-                { img: "start_capture.png", caption: qsTr("Capture button and status on the menu bar") },
-                { text: qsTr("3. In Active Rules press \"Open in Tracker\" on the rules you want to watch. Their variables appear in the Variable Manager and update live.") },
-                { img: "start_open_tracker.png", caption: qsTr("\"Open in Tracker\" on a rule card") },
-                { text: qsTr("4. File > Clear > Clear Flow (Ctrl+L) empties the packet list.") }
-            ]
-        },
-        {
-            key: "rules",
-            title: qsTr("Active Rules"),
-            blocks: [
-                { text: qsTr("A rule describes which packets to catch (source / destination IP and port, protocol) and how to read their payload (a list of typed variables).\n\n"
-                             + "Active Rules lists only the rules that are switched on. \"Open in Tracker\" adds the rule to the Variable Manager, pressing it again (\"✓ In Tracker\") removes it. \"Details\" shows where the rule listens.") },
-                { img: "rules_card.png", caption: qsTr("A rule card with its details open") },
-                { text: qsTr("Rules are created and edited in developer mode (Rule Manager). Every rule has an Injection Prefix: the dataref prefix that is used when a value of this rule is injected (<prefix>_value[i] and <prefix>_enabled[i]).") },
-                { img: "rules_prefix.png", caption: qsTr("Injection Prefix field on a rule (developer mode)") },
-                { text: qsTr("Rules are saved automatically. File > Save Location shows where the rules file is. From there you can open its folder, move the rules to another file, open another rules file or go back to the default location.") },
-                { img: "rules_save_location.png", caption: qsTr("File > Save Location") }
-            ]
-        },
-        {
-            key: "vars",
-            title: qsTr("Variable Manager & Injection"),
-            blocks: [
-                { text: qsTr("Each tracked rule is shown as a card with its variables and their latest values. Cards are placed side by side when there is room. Window > Variable Manager > Stacked puts them under each other.") },
-                { img: "vars_cards.png", caption: qsTr("Variable Manager cards") },
-                { text: qsTr("Injection: double-click a value, type a new one and press Enter. Esc cancels editing.") },
-                { img: "vars_edit.png", caption: qsTr("Typing a new value") },
-                { text: qsTr("The injected value is forced and shown in red. The grey value on its left is the real value. For outgoing data, where the real value can not be seen any more, it is the last value before the injection. Press ✕ on the right of the row to stop the injection, the value goes back to normal.") },
-                { img: "vars_injected.png", caption: qsTr("Injected value (red), real value (grey) and ✕") },
-                { text: qsTr("Injection needs a connection to the simulator and an Injection Prefix on the rule. Settings > Injection (or the Injection label on the menu bar) shows the connection. With Auto connect on, it tries to connect at start and then every 3 seconds. \"Clear All Injections\" releases every injected value. All injections are also released when the application closes.") },
-                { img: "vars_injection_dialog.png", caption: qsTr("Settings > Injection") }
-            ]
-        },
-        {
-            key: "filters",
-            title: qsTr("Traffic Flow & Filters"),
-            blocks: [
-                { text: qsTr("Traffic Flow lists the captured packets. Click a packet to see its parsed variables and hex dump in Package Details.\n\n"
-                             + "Auto-scroll keeps the newest packet in view. Scroll up to pause it, scroll back to the bottom (or press \"↓ Latest\") to continue. Auto-scroll and the visible columns are set in Window > Traffic Flow.") },
-                { img: "flow_table.png", caption: qsTr("Traffic Flow") },
-                { text: qsTr("Type a query in the filter bar and press Enter. Syntax: <column> <operator> <value>. Click the ? in the bar for a clickable list.") },
-                { img: "flow_filter.png", caption: qsTr("Filter bar") },
-                { text: qsTr("Settings > Display Filters shows only mismatched, OK or corrupted packets. Settings > Capture > Checksum Control switches the checksum check on or off.\n\n"
-                             + "File > Save > Save Flow as JSON (Ctrl+S) writes the packets to a file. When Only Visible Packets is ticked, only the packets that pass the current filters are saved. File > Import > Import Flow as JSON (Ctrl+O) loads a saved flow. Imported packets are marked \"Imported\".") },
-                { img: "file_menu.png", caption: qsTr("File > Save") },
-                { text: qsTr("Filter examples:") },
-                { queries: true }
-            ]
-        },
-        {
-            key: "details",
-            title: qsTr("Package Details & Reprocess"),
-            blocks: [
-                { text: qsTr("Package Details shows the packet selected in Traffic Flow: its header information, the parsed variables (name, type, value) and an ASCII / hex dump of the payload. Open it from Window > Package Details.") },
-                { img: "details_panel.png", caption: qsTr("Package Details") },
-                { text: qsTr("Reprocess (developer mode) runs a packet that was already captured through the current rules again. Use it after changing a rule (ports, variable scheme, endianness...) to see how that packet is parsed now, without capturing it again. Imported packets can be reprocessed too.\n\n"
-                             + "1. Change the rule in Rule Manager.\n"
-                             + "2. Select the packet in Traffic Flow.\n"
-                             + "3. Press \"↻ Reprocess Packet\" in the Package Details header.") },
-                { img: "details_reprocess.png", caption: qsTr("Reprocess button and the \"Reprocessed\" mark") },
-                { text: qsTr("The original bytes of the packet are kept, only the way they are read changes. The packet is marked \"Reprocessed\" and its row in Traffic Flow is updated. The row may disappear if it no longer passes the display filters.\n\n"
-                             + "If no active rule matches the packet, it is left unchanged. Packets removed with Clear Flow can not be reprocessed. The checksum result is the one from capture time, it is ignored if Checksum Control is now off.") }
-            ]
-        },
-        {
-            key: "panels",
-            title: qsTr("Panels & Layout"),
-            blocks: [
-                { text: qsTr("Every panel can be closed with its ✕ and reopened from the Window menu. The box on the left of a panel name opens or closes it. Variable Manager and Traffic Flow also have their own options in a submenu. The remaining panels grow to fill the space.") },
-                { img: "panels_window_menu.png", caption: qsTr("Window menu") },
-                { text: qsTr("Panel sizes, open panels and every other setting are saved and restored on the next start. User and developer modes keep their own layouts.\n\n"
-                             + "Window > Reset Layout restores the default layout of the current mode.") }
-            ]
-        },
-        {
-            key: "dev",
-            title: qsTr("Developer Mode"),
-            devOnly: true,
-            blocks: [
-                { text: qsTr("Developer mode shows the Rule Manager, where rules are created and edited, all panels and the Reprocess button. To enter it, click the Settings title 7 times and type the developer PIN (default 0000).") },
-                { img: "dev_pin.png", caption: qsTr("Developer PIN") },
-                { text: qsTr("Settings > Developer Settings has Change Developer PIN and Exit Developer Mode. Clicking Settings 7 times again also goes back to user mode.") },
-                { img: "dev_settings.png", caption: qsTr("Settings > Developer Settings") }
-            ]
-        },
-        {
-            key: "keys",
-            title: qsTr("Keyboard Shortcuts"),
-            mono: true,
-            blocks: [
-                { text: qsTr("F5          Start / stop capture\n"
-                             + "Ctrl+L      Clear flow\n"
-                             + "Ctrl+S      Save flow as JSON\n"
-                             + "Ctrl+O      Import flow from JSON\n"
-                             + "F1          Help\n"
-                             + "Enter       Apply filter / injected value\n"
-                             + "Esc         Clear filter / cancel editing") }
-            ]
-        },
-        {
-            key: "about",
-            title: qsTr("About"),
-            blocks: [
-                { text: qsTr("Packet Sniffer - EPST Packet Inspector Tool\n\n"
-                             + "Captures UDP / TCP packets with Npcap, parses their payload with user defined rules, and can inject values through datarefs.") }
-            ]
-        }
-    ]
-
-    // Moda gore listelenen konular (Help menusu de bunu kullanir)
-    readonly property var shownTopics: root.topics.filter(pTopic => !pTopic.devOnly || root.developerMode)
-
-    readonly property var currentTopic:
-    {
-        for (let i = 0; i < root.shownTopics.length; ++i)
-        {
-            if (root.shownTopics[i].key === root.currentKey)
-            {
-                return root.shownTopics[i];
-            }
-        }
-        return root.shownTopics[0];
-    }
-
-    // Konu degisince en uste don
-    onCurrentTopicChanged: bodyScroll.ScrollBar.vertical.position = 0
-
-    RowLayout
-    {
-        Layout.fillWidth: true
-        Layout.fillHeight: true
-        spacing: 12
-
-        // Basliklar
-        ListView
-        {
-            id: topicList
-            Layout.preferredWidth: 210
-            Layout.fillHeight: true
-            clip: true
-            spacing: 2
-            model: root.shownTopics
-
-            delegate: Rectangle
-            {
-                readonly property bool isCurrent: modelData.key === root.currentTopic.key
-                width: topicList.width
-                height: 32
-                radius: 5
-                color: isCurrent ? "#313244" : (topicMouse.containsMouse ? "#26273a" : "transparent")
-
-                Text
-                {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    verticalAlignment: Text.AlignVCenter
-                    text: modelData.title
-                    color: parent.isCurrent ? "#89b4fa" : "#cdd6f4"
-                    font.pixelSize: 12
-                    font.bold: parent.isCurrent
-                    elide: Text.ElideRight
-                }
-                MouseArea
-                {
-                    id: topicMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.currentKey = modelData.key
-                }
-            }
-        }
-
-        Rectangle
-        {
-            Layout.fillHeight: true
-            implicitWidth: 1
-            color: "#313244"
-        }
-
-        // Aciklama
-        ScrollView
-        {
-            id: bodyScroll
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
-            contentWidth: availableWidth
-
-            ColumnLayout
-            {
-                width: bodyScroll.availableWidth - 12
-                spacing: 10
-
-                Label
-                {
-                    text: root.currentTopic.title
-                    color: "#cba6f7"
-                    font.bold: true
-                    font.pixelSize: 14
-                }
-
-                Repeater
-                {
-                    model: root.currentTopic.blocks
-
-                    // Blok turune gore paragraf / resim / sorgu listesi
-                    ColumnLayout
-                    {
-                        id: block
-                        readonly property bool isText: modelData.text !== undefined
-                        readonly property bool isImage: modelData.img !== undefined
-                        readonly property bool isQueries: modelData.queries === true
-                        Layout.fillWidth: true
-                        // Bulunamayan resim yer kaplamasin
-                        visible: !block.isImage || shotImage.status === Image.Ready
-                        spacing: 4
-
-                        Text
-                        {
-                            visible: block.isText
-                            Layout.fillWidth: true
-                            text: block.isText ? modelData.text : ""
-                            color: "#bac2de"
-                            font.pixelSize: 12
-                            font.family: root.currentTopic.mono === true ? "Consolas" : ""
-                            wrapMode: Text.WordWrap
-                            lineHeight: 1.15
-                        }
-
-                        // Ekran goruntusu: kucuk gosterilir, tiklayinca buyur
-                        Rectangle
-                        {
-                            visible: block.isImage
-                            Layout.preferredWidth: shotImage.paintedWidth + 2
-                            Layout.preferredHeight: shotImage.paintedHeight + 2
-                            Layout.leftMargin: 8
-                            Layout.topMargin: 2
-                            color: "transparent"
-                            border.color: shotMouse.containsMouse ? "#89b4fa" : "#45475a"
-                            radius: 4
-
-                            Image
-                            {
-                                id: shotImage
-                                x: 1
-                                y: 1
-                                source: block.isImage ? Qt.resolvedUrl(root.kImageDir + modelData.img) : ""
-                                // Blok kendi genisligini resimden aldigi icin olcu kaydirma alanindan
-                                width: Math.min(sourceSize.width, bodyScroll.availableWidth - 32)
-                                height: Math.min(sourceSize.height, 240)
-                                fillMode: Image.PreserveAspectFit
-                                horizontalAlignment: Image.AlignLeft
-                                verticalAlignment: Image.AlignTop
-                                smooth: true
-                                mipmap: true
-                            }
-                            MouseArea
-                            {
-                                id: shotMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked:
-                                {
-                                    zoomPopup.source = shotImage.source;
-                                    zoomPopup.caption = modelData.caption || "";
-                                    zoomPopup.open();
-                                }
-                            }
-                            ToolTip.visible: shotMouse.containsMouse
-                            ToolTip.delay: 600
-                            ToolTip.text: qsTr("Click to enlarge")
-                        }
-                        Text
-                        {
-                            visible: block.isImage && (modelData.caption || "") !== ""
-                            Layout.leftMargin: 8
-                            Layout.bottomMargin: 4
-                            text: modelData.caption || ""
-                            color: "#7f849c"
-                            font.pixelSize: 10
-                            font.italic: true
-                        }
-
-                        // Filtre sorgulari (FilterBar'daki listenin aynisi)
-                        Repeater
-                        {
-                            model: block.isQueries ? captureController.filterHelp() : []
-
-                            RowLayout
-                            {
-                                Layout.fillWidth: true
-                                spacing: 0
-                                Text
-                                {
-                                    Layout.preferredWidth: 190
-                                    text: modelData.query
-                                    color: "#a6e3a1"
-                                    font.family: "Consolas"
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                }
-                                Text
-                                {
-                                    Layout.fillWidth: true
-                                    text: modelData.definition
-                                    color: "#bac2de"
-                                    font.pixelSize: 11
-                                    wrapMode: Text.WordWrap
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Buyutulmus ekran goruntusu (tiklayinca ya da Esc ile kapanir)
-    Popup
-    {
-        id: zoomPopup
-        property url source
-        property string caption: ""
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        padding: 10
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-        Overlay.modal: Rectangle
-        {
-            color: "#aa000000"
-        }
-        background: Rectangle
-        {
-            color: "#181825"
-            border.color: "#89b4fa"
-            radius: 8
-        }
-
-        contentItem: ColumnLayout
-        {
-            spacing: 6
-            Image
-            {
-                id: zoomImage
-                source: zoomPopup.source
-                // Pencereye sigmayan resim kucultulur
-                readonly property real kScale: Math.min(1.0,
-                                                       (zoomPopup.parent.width - 80) / Math.max(1, sourceSize.width),
-                                                       (zoomPopup.parent.height - 120) / Math.max(1, sourceSize.height))
-                Layout.preferredWidth: sourceSize.width * kScale
-                Layout.preferredHeight: sourceSize.height * kScale
-                fillMode: Image.PreserveAspectFit
-                smooth: true
-                mipmap: true
-
-                MouseArea
-                {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: zoomPopup.close()
-                }
-            }
-            Text
-            {
-                visible: zoomPopup.caption !== ""
-                text: zoomPopup.caption
-                color: "#a6adc8"
-                font.pixelSize: 11
-                font.italic: true
-            }
-        }
-    }
-}
-
-
-================================================================================
-== qml/Main.qml  (671 satir)
-================================================================================
-
-import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
-import QtQuick.Dialogs
-import QtCore
-import "components"
-
-ApplicationWindow
-{
-    id: root
-    width: 1440
-    height: 860
-    minimumWidth: 1024
-    minimumHeight: 600
-    visible: true
-    title: qsTr("Packet Sniffer - EPST Packet Inspector Tool")
-    color: "#11111b"
-
-    property bool isCapturing: false
-    property bool developerMode: startInDeveloperMode
-
-    // ---- Kaydedilen ayarlar (Windows: HKEY_CURRENT_USER\Software\EPST\PacketSniffer)
-    // Her degisiklik aninda yazilir, sonraki acilista ayni haliyle gelir.
-    Settings
-    {
-        id: appSettingsStore
-        category: "app"
-
-        property string adapterId: ""
-        property bool showMismatchesOnly: false
-        property bool showOkOnly: false
-        property bool showCorruptedOnly: false
-        property bool checksumEnabled: true
-        property bool exportOnlyVisible: false
-
-        property var trackedRules: []
-        property string trackerLayout: "side"      // "side" ya da "stacked"
-        property bool autoScroll: true
-
-        property bool colShowIndex: true
-        property bool colShowTime: true
-        property bool colShowSrc: true
-        property bool colShowDest: true
-        property bool colShowRule: true
-        property bool colShowProtocol: true
-        property bool colShowLength: true
-        property bool colShowState: true
-
-        property string injectionHost: "127.0.0.1"
-        property int injectionPort: 49000
-        property bool injectionAutoConnect: true
-
-        property string pinHash: ""                 // bos = varsayilan PIN
-    }
-
-    // Panel duzeni her mod icin ayri saklanir
-    Settings
-    {
-        id: userLayout
-        category: "layout_user"
-        property bool showRuleManager: true
-        property bool showTracker: true
-        property bool showFlow: false
-        property bool showInspector: false
-        property var hSplit
-        property var vSplit
-    }
-    Settings
-    {
-        id: devLayout
-        category: "layout_dev"
-        property bool showRuleManager: true
-        property bool showTracker: true
-        property bool showFlow: true
-        property bool showInspector: true
-        property var hSplit
-        property var vSplit
-    }
-
-    // Menu cubugu (AppMenuBar) ayarlara "app.appSettings" uzerinden erisir
-    readonly property var appSettings: appSettingsStore
-    readonly property var layoutSettings: developerMode ? devLayout : userLayout
-
-    readonly property bool showRuleManager: layoutSettings.showRuleManager
-    readonly property bool showTracker: layoutSettings.showTracker
-    readonly property bool showFlow: layoutSettings.showFlow
-    readonly property bool showInspector: layoutSettings.showInspector
-    readonly property bool showRightPanel: showFlow || showInspector
-
-    readonly property var trackedRules: appSettings.trackedRules
-
-    function setPanelVisible(pKey, pVisible)
-    {
-        root.layoutSettings[pKey] = pVisible;
-    }
-
-    function saveSplitState()
-    {
-        root.layoutSettings.hSplit = horizontalSplitter.saveState();
-        root.layoutSettings.vSplit = verticalSplitter.saveState();
-    }
-    // Kayitli boyut yoksa o modun varsayilan boyutlari
-    function applyDefaultSizes()
-    {
-        ruleManagerPanel.SplitView.preferredWidth = root.developerMode ? 420 : 260;
-        trackerPanel.SplitView.preferredWidth = 320;
-        trafficTable.SplitView.preferredHeight = 440;
-    }
-    function restoreSplitState()
-    {
-        root.applyDefaultSizes();
-        if (root.layoutSettings.hSplit)
-        {
-            horizontalSplitter.restoreState(root.layoutSettings.hSplit);
-        }
-        if (root.layoutSettings.vSplit)
-        {
-            verticalSplitter.restoreState(root.layoutSettings.vSplit);
-        }
-    }
-
-    // Window > Reset Layout: o modun varsayilan panelleri ve boyutlari
-    function resetLayout()
-    {
-        root.layoutSettings.showRuleManager = true;
-        root.layoutSettings.showTracker = true;
-        root.layoutSettings.showFlow = root.developerMode;
-        root.layoutSettings.showInspector = root.developerMode;
-        root.layoutSettings.hSplit = undefined;
-        root.layoutSettings.vSplit = undefined;
-        Qt.callLater(root.restoreSplitState);
-        root.notify(qsTr("Layout reset."), false);
-    }
-
-    function toggleTracked(pRuleName)
-    {
-        let tList = root.trackedRules.slice();
-        let tPos = tList.indexOf(pRuleName);
-        if (tPos >= 0)
-        {
-            tList.splice(tPos, 1);
-        }
-        else
-        {
-            tList.push(pRuleName);
-            root.setPanelVisible("showTracker", true);
-        }
-        appSettings.trackedRules = tList;
-    }
-    function toggleDeveloperMode()
-    {
-        root.saveSplitState();
-        if(root.developerMode)
-        {
-            root.contentItem.forceActiveFocus();
-            ruleManagerPanel.saveRulesNow();
-        }
-        root.developerMode = !root.developerMode;
-        // Yeni modun panelleri gorunur olduktan sonra o modun boyutlarini yukle
-        Qt.callLater(root.restoreSplitState);
-        root.notify(root.developerMode ? qsTr("Developer mode enabled"): qsTr("User mode enabled"), false);
-    }
-
-    // ---- Settings basligina 7 tiklama
-    property int settingsClickCount: 0
-    Timer
-    {
-        id: settingsClickTimer
-        interval: 2000
-        onTriggered: root.settingsClickCount = 0
-    }
-    // 7. tiklamada true doner (menu kapandiktan sonra developerGesture cagrilir)
-    function registerSettingsClick()
-    {
-        settingsClickTimer.restart();
-        root.settingsClickCount++;
-        if (root.settingsClickCount >= 7)
-        {
-            root.settingsClickCount = 0;
-            settingsClickTimer.stop();
-            return true;
-        }
-        return false;
-    }
-    // Developer'a gecis PIN ister, kullaniciya donus dogrudan
-    function developerGesture()
-    {
-        if (root.developerMode)
-        {
-            root.toggleDeveloperMode();
-        }
-        else
-        {
-            root.openPinDialog("enter");
-        }
-    }
-
-    // ---- Ag adaptorleri (Settings > Network Interface)
-    property var adapters: captureController.getNetworkAdapters()
-    readonly property var currentAdapter: findAdapter(appSettings.adapterId)
-    readonly property string currentAdapterId: currentAdapter ? currentAdapter.id : ""
-    readonly property string currentAdapterName: currentAdapter ? currentAdapter.displayName : qsTr("No adapter")
-    readonly property string currentStatKey: currentAdapter ? currentAdapter.statKey : ""
-
-    function findAdapter(pId)
-    {
-        for (let i = 0; i < root.adapters.length; ++i)
-        {
-            if (root.adapters[i].id === pId)
-            {
-                return root.adapters[i];
-            }
-        }
-        return null;
-    }
-    // Kayitli adaptor yoksa loopback, o da yoksa ilk adaptor
-    function pickDefaultAdapter()
-    {
-        if (findAdapter(appSettings.adapterId) || root.adapters.length === 0)
-        {
-            return;
-        }
-        for (let i = 0; i < root.adapters.length; ++i)
-        {
-            let tA = root.adapters[i];
-            if (tA.id.toLowerCase().indexOf("loopback") >= 0 || tA.displayName.toLowerCase().indexOf("loopback") >= 0)
-            {
-                appSettings.adapterId = tA.id;
-                return;
-            }
-        }
-        appSettings.adapterId = root.adapters[0].id;
-    }
-    function selectAdapter(pId)
-    {
-        appSettings.adapterId = pId;
-        if (root.isCapturing)
-        {
-            captureController.startCapture(pId);
-        }
-    }
-    function refreshAdapters()
-    {
-        root.adapters = captureController.getNetworkAdapters();
-        root.pickDefaultAdapter();
-    }
-    // Adaptorun bant kullanim metni (adapterStats her saniye gunceller)
-    function rateText(pStatKey)
-    {
-        let tEntry = pStatKey ? adapterStats.rates[pStatKey] : undefined;
-        return tEntry ? tEntry.text : "—";
-    }
-    function isBusy(pStatKey)
-    {
-        let tEntry = pStatKey ? adapterStats.rates[pStatKey] : undefined;
-        return tEntry ? (tEntry.rxBps + tEntry.txBps) > 1024 : false;
-    }
-
-    // ---- Yakalama ve flow islemleri (menu ve kisayollar cagirir)
-    function startStopCapture()
-    {
-        if (!root.isCapturing)
-        {
-            let errMsg = ruleManagerPanel.validateRules();
-            if (errMsg !== "")
-            {
-                root.notify(errMsg, true);
-                return;
-            }
-            if (root.currentAdapterId === "")
-            {
-                root.notify(qsTr("No network interface selected (Settings > Network Interface)."), true);
-                return;
-            }
-            ruleManager.syncRulesFromJson(ruleManagerPanel.exportRulesToJson());
-            captureController.startCapture(root.currentAdapterId);
-            root.isCapturing = true;
-        } else
-        {
-            captureController.stopCapture();
-            root.isCapturing = false;
-        }
-    }
-    function clearFlow()
-    {
-        captureController.clearPackets();
-        inspectorPanel.packetData = null;
-        trafficTable.selectedPacket = null;
-    }
-    function openSaveFlow()
-    {
-        if (captureController.totalCount === 0)
-        {
-            root.notify(qsTr("There are no packets to save."), true);
-            return;
-        }
-        saveFlowDialog.onlyVisible = appSettings.exportOnlyVisible;
-        saveFlowDialog.open();
-    }
-    function openImportFlow()
-    {
-        importFlowDialog.open();
-    }
-    function openRulesFileDialog()
-    {
-        rulesFileDialog.open();
-    }
-    function openInjectionDialog()
-    {
-        injectionDialog.open();
-    }
-    function openPinDialog(pMode)
-    {
-        pinDialog.openFor(pMode);
-    }
-    // pTopic: HelpDialog'daki konu anahtari ("start", "vars", "details"...)
-    function openHelp(pTopic)
-    {
-        helpDialog.openTopic(pTopic);
-    }
-    // Help menusu konulari buradan okur (moda gore filtrelenmis)
-    readonly property var helpTopics: helpDialog.shownTopics
-
-    // Ayar degisince ilgili C++ tarafina uygula
-    Connections
-    {
-        target: appSettings
-        function onShowMismatchesOnlyChanged() { captureController.setShowMismatchesOnly(appSettings.showMismatchesOnly) }
-        function onShowOkOnlyChanged() { captureController.setShowOkOnly(appSettings.showOkOnly) }
-        function onShowCorruptedOnlyChanged() { captureController.setShowCorruptedOnly(appSettings.showCorruptedOnly) }
-        function onChecksumEnabledChanged() { captureController.setChecksumEnabled(appSettings.checksumEnabled) }
-    }
-    // Injection ayarlari degisince kaydet
-    Connections
-    {
-        target: injection
-        function onHostChanged() { appSettings.injectionHost = injection.host }
-        function onPortChanged() { appSettings.injectionPort = injection.port }
-        function onAutoConnectChanged() { appSettings.injectionAutoConnect = injection.autoConnect }
-    }
-
-    Component.onCompleted:
-    {
-        // Kayitli ayarlari uygula
-        captureController.setShowMismatchesOnly(appSettings.showMismatchesOnly);
-        captureController.setShowOkOnly(appSettings.showOkOnly);
-        captureController.setShowCorruptedOnly(appSettings.showCorruptedOnly);
-        captureController.setChecksumEnabled(appSettings.checksumEnabled);
-        root.pickDefaultAdapter();
-
-        // Injection: iki modda da calisir, acilista hemen baglanmayi dener (sonra 3 sn'de bir)
-        injection.host = appSettings.injectionHost;
-        injection.port = appSettings.injectionPort;
-        injection.autoConnect = appSettings.injectionAutoConnect;
-
-        // Panel boyutlari: kayitli olani yukle (yoksa varsayilan)
-        Qt.callLater(root.restoreSplitState);
-    }
-
-    onClosing:
-    {
-        root.saveSplitState();
-        root.contentItem.forceActiveFocus();
-        ruleManagerPanel.saveRulesNow();
-    }
-
-    Connections
-    {
-        target: captureController
-        function onCaptureFailed(message)
-        {
-            root.isCapturing = false
-            root.notify(message, true)
-        }
-    }
-
-    function notify(pMessage, pIsError)
-    {
-        validationPopup.message = pMessage;
-        validationPopup.isError = pIsError;
-        validationPopup.open();
-        pTimer.restart();
-    }
-
-    function reprocessSelected(pRawId)
-    {
-        let tErr = ruleManagerPanel.validateRules();
-        if (tErr !== "")
-        {
-            root.notify(tErr, true);
-            return;
-        }
-        ruleManager.syncRulesFromJson(ruleManagerPanel.exportRulesToJson());
-        let tRes = captureController.reprocessPacket(pRawId);
-        if (tRes.ok)
-        {
-            inspectorPanel.packetData = tRes.packet;
-            trafficTable.selectedPacket = tRes.packet;
-        }
-        root.notify(tRes.message, !tRes.ok);
-    }
-
-    // ---- Klavye kisayollari
-    Shortcut
-    {
-        sequence: "F5"
-        onActivated: root.startStopCapture()
-    }
-    Shortcut
-    {
-        sequence: "Ctrl+L"
-        onActivated: root.clearFlow()
-    }
-    Shortcut
-    {
-        sequence: "Ctrl+S"
-        onActivated: root.openSaveFlow()
-    }
-    Shortcut
-    {
-        sequence: "Ctrl+O"
-        onActivated: root.openImportFlow()
-    }
-    Shortcut
-    {
-        sequence: "F1"
-        onActivated: root.openHelp("start")
-    }
-
-    FileDialog
-    {
-        id: saveFlowDialog
-        property bool onlyVisible: false
-        title: qsTr("Save Flow as JSON")
-        fileMode: FileDialog.SaveFile
-        nameFilters: [qsTr("JSON files (*.json)"), qsTr("All files (*)")]
-        defaultSuffix: "json"
-        onAccepted:
-        {
-            let tRes = captureController.exportFlow(selectedFile, onlyVisible);
-            root.notify(tRes.message, !tRes.ok);
-        }
-    }
-
-    FileDialog
-    {
-        id: importFlowDialog
-        title: qsTr("Import Flow from JSON")
-        fileMode: FileDialog.OpenFile
-        nameFilters: [qsTr("JSON files (*.json)"), qsTr("All files (*)")]
-        onAccepted:
-        {
-            let tRes = captureController.importFlow(selectedFile);
-            root.notify(tRes.message, !tRes.ok);
-        }
-    }
-
-    // ---- Pencereler
-    InjectionDialog
-    {
-        id: injectionDialog
-    }
-    PinDialog
-    {
-        id: pinDialog
-        pinHash: appSettings.pinHash
-        onPinAccepted: root.toggleDeveloperMode()
-        onPinHashChangeRequested: newHash =>
-        {
-            appSettings.pinHash = newHash;
-            root.notify(qsTr("Developer PIN changed."), false);
-        }
-    }
-    RulesFileDialog
-    {
-        id: rulesFileDialog
-        rulesSource: ruleManagerPanel
-        onRulesFileChanged: ruleManagerPanel.reloadRules()
-        onNotifyRequested: (message, isError) => root.notify(message, isError)
-    }
-    HelpDialog
-    {
-        id: helpDialog
-        developerMode: root.developerMode
-    }
-
-    Popup
-    {
-        id: validationPopup
-        x: Math.round((parent.width - width) / 2)
-        y: 40
-        width: 520
-        height: Math.max(60, toastText.implicitHeight + 24)
-        modal: false
-        focus: false
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        background: Rectangle
-        {
-            color: validationPopup.isError ? "#3e2029" : "#1c3327"
-            border.color: validationPopup.isError ? "#f38ba8" : "#a6e3a1"
-            radius: 8
-        }
-        property string message: ""
-        property bool isError: true
-        contentItem: RowLayout
-        {
-            anchors.fill: parent
-            anchors.margins: 10
-            spacing: 10
-            Label
-            {
-                text: validationPopup.isError ? "⚠️" : "✔"
-                color: "#a6e3a1"
-                font.pixelSize: 18
-            }
-            Label
-            {
-                id: toastText
-                text: validationPopup.message
-                color: "#cdd6f4"
-                font.pixelSize: 12
-                font.bold: true
-                wrapMode: Text.WordWrap
-                Layout.fillWidth: true
-            }
-        }
-        Timer
-        {
-            id: pTimer; interval: 4000; onTriggered: validationPopup.close()
-        }
-        onOpened: pTimer.restart()
-    }
-
-    // Ust menu cubugu (File / Settings / Window / Help + yakalama kontrolleri)
-    menuBar: AppMenuBar
-    {
-        app: root
-    }
-
-    ColumnLayout
-    {
-        id: mainContent
-        anchors.fill: parent
-        spacing: 0
-
-        // Split wiews:
-        SplitView
-        {
-            id: horizontalSplitter
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            orientation: Qt.Horizontal
-
-            handle: Rectangle
-            {
-                implicitWidth: 5
-                color: SplitHandle.hovered || SplitHandle.pressed ? "#89b4fa" : "#242432"
-                Behavior on color
-                {
-                    ColorAnimation
-                    {
-                        duration: 120
-                    }
-                }
-            }
-
-            RuleManagerPanel
-            {
-                id: ruleManagerPanel
-                developerMode: root.developerMode
-                visible: root.showRuleManager
-                trackedRules: root.trackedRules
-                onViewVariablesRequested: (ruleName, varNames) => root.toggleTracked(ruleName)
-                onCloseRequested: root.setPanelVisible("showRuleManager", false)
-                // Kullanici modunda kartlar kucuk oldugu icin panel daha da daraltilabilir
-                // (genislik: applyDefaultSizes / kayitli boyut)
-                SplitView.preferredWidth: 420
-                SplitView.minimumWidth: root.developerMode ? 340 : 180
-                SplitView.fillWidth: !root.showTracker && !root.showRightPanel
-                SplitView.maximumWidth: (!root.showTracker && !root.showRightPanel) ? 100000 : 650
-                Layout.fillHeight: true
-                onRulesModified:
-                {
-                    if (root.isCapturing)
-                    {
-                        if (ruleManagerPanel.validateRules() === "")
-                        {
-                            ruleManager.syncRulesFromJson(ruleManagerPanel.exportRulesToJson());
-                        }
-                    }
-                }
-            }
-
-            // yatay split view
-            VariableTrackerPanel
-            {
-                id: trackerPanel
-                visible: root.showTracker
-                trackedRules: root.trackedRules
-                ruleSource: ruleManagerPanel
-                layoutMode: appSettings.trackerLayout
-                onCloseRequested: root.setPanelVisible("showTracker", false)
-                onUntrackRequested: ruleName => root.toggleTracked(ruleName)
-                onNotifyRequested: (message, isError) => root.notify(message, isError)
-                SplitView.preferredWidth: 320
-                SplitView.minimumWidth: 220
-                SplitView.fillWidth: !root.showRightPanel
-            }
-
-            // Vert split view
-            SplitView
-            {
-                id: verticalSplitter
-                visible: root.showRightPanel
-                SplitView.fillWidth: true
-                Layout.fillHeight: true
-                orientation: Qt.Vertical
-
-                handle: Rectangle
-                {
-                    implicitHeight: 5
-                    color: SplitHandle.hovered || SplitHandle.pressed ? "#89b4fa" : "#242432"
-                    Behavior on color
-                    {
-                        ColorAnimation
-                        {
-                            duration: 120
-                        }
-                    }
-                }
-
-                TrafficFlowTable
-                {
-                    id: trafficTable
-                    visible: root.showFlow
-                    onCloseRequested: root.setPanelVisible("showFlow", false)
-                    autoScroll: appSettings.autoScroll
-                    colShowIndex: appSettings.colShowIndex
-                    colShowTime: appSettings.colShowTime
-                    colShowSrc: appSettings.colShowSrc
-                    colShowDest: appSettings.colShowDest
-                    colShowRule: appSettings.colShowRule
-                    colShowProtocol: appSettings.colShowProtocol
-                    colShowLength: appSettings.colShowLength
-                    colShowState: appSettings.colShowState
-                    SplitView.fillHeight: !root.showInspector
-                    SplitView.preferredHeight: 440
-                    SplitView.minimumHeight: 200
-                    SplitView.fillWidth: true
-
-                    onPacketSelected: function(packet)
-                    {
-                        inspectorPanel.packetData = packet
-                    }
-                }
-
-                PacketInspectorPanel
-                {
-                    id: inspectorPanel
-                    visible: root.showInspector
-                    onCloseRequested: root.setPanelVisible("showInspector", false)
-                    developerMode: root.developerMode
-                    SplitView.fillHeight: true
-                    SplitView.minimumHeight: 220
-                    SplitView.fillWidth: true
-                    onReprocessRequested: rawId => root.reprocessSelected(rawId)
-                }
-            }
         }
     }
 }
