@@ -1,424 +1,262 @@
-== qml/components/HelpDialog.qml (422 satir)
+; =====================================================================
+;  Packet Sniffer - EPST Packet Inspector Tool : Kurulum Sihirbazi
+;  Inno Setup 6.3+ ile derlenir.
+;  Cikti: bu .iss dosyasinin yanindaki Output klasoru
+; =====================================================================
 
-import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
-import QtQuick.Window
+#define AppName       "Packet Sniffer"
+#define AppFullName   "Packet Sniffer - EPST Packet Inspector Tool"
+#define AppVersion    "1.0.0"
+#define AppPublisher  "EPST"
 
-// Help menusundeki konular: solda basliklar, sagda aciklama ve ekran goruntuleri.
-// Her konu "blocks" listesinden olusur:
-//   { text: "..." }                    -> paragraf
-//   { img: "x.png", caption: "..." }   -> Assets/help/x.png (dosya yoksa hic gorunmez)
-//   { queries: true }                  -> filtre sorgu listesi (captureController.filterHelp())
-// devOnly: true olan konular sadece developer modunda listelenir.
-StyledDialog
-{
-    id: root
-    width: Math.min(900, parent ? parent.width - 80 : 900)
-    height: Math.min(620, parent ? parent.height - 80 : 620)
-    title: qsTr("Help")
+; Npcap: guncel surum icin https://npcap.com/dist/ (en yeni npcap-X.YY.exe)
+#define NpcapVersion  "1.86"
+#define NpcapUrl      "https://npcap.com/dist/npcap-" + NpcapVersion + ".exe"
+#define NpcapPage     "https://npcap.com/#download"
 
-    // Main.qml'den gelir
-    property bool developerMode: false
-    property string currentKey: "start"
+[Setup]
+; AppId bir kez belirlendikten sonra DEGISTIRILMEZ
+AppId={{6F1C2B7E-3D4A-4E8B-9A51-0C2E7D9B4F13}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppFullName} {#AppVersion}
+AppPublisher={#AppPublisher}
+VersionInfoVersion={#AppVersion}
 
-    // Ekran goruntulerinin klasoru (CMake RESOURCES'a eklenmeli)
-    readonly property string kImageDir: "../../Assets/help/"
-    // Resimler cekildikleri boyutta (1 resim pikseli = 1 ekran pikseli) gosterilir.
-    // Windows olcekleme %125 / %150 ise resim o oranda kucuk cizilir, buyutulup bulaniklasmaz.
-    readonly property real kPixelRatio: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
-    // Aciklamadaki resmin en fazla yuksekligi (daha buyukse orantili kucultulur)
-    readonly property int kMaxImageHeight: 420
+; windeployqt ile hazirlanan klasor. Asagidaki [Files] yollari bu klasore goredir.
+SourceDir=C:\PacketSniffer_Dist
+; Setup exe'si .iss dosyasinin yanindaki Output klasorune yazilir
+OutputDir={#SourcePath}Output
+OutputBaseFilename=PacketSniffer_Setup_{#AppVersion}
 
-    function openTopic(pKey)
-    {
-        root.currentKey = pKey;
-        root.open();
-    }
+DefaultDirName={autopf}\EPST\Packet Sniffer
+DefaultGroupName=Packet Sniffer
+DisableProgramGroupPage=yes
+DisableWelcomePage=no
+UninstallDisplayIcon={app}\appPacketSniffer.exe
+UninstallDisplayName={#AppFullName}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+ShowLanguageDialog=yes
+CloseApplications=yes
+; Sadece 64 bit Windows
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; Program Files ve Npcap icin yonetici yetkisi
+PrivilegesRequired=admin
 
-    readonly property var topics: [
-        {
-            key: "start",
-            title: qsTr("Getting Started"),
-            blocks: [
-                { text: qsTr("1. Choose the network card in Settings > Network Interface. The current speed of every card is shown on its right. For traffic on the same computer use the loopback adapter. The selected card is remembered.") },
-                { img: "start_network.png", caption: qsTr("Settings > Network Interface") },
-                { text: qsTr("2. Press ▶ on the right side of the menu bar (or F5) to start capturing. While capturing the button turns into ■, press it again to stop. Next to it you see the selected card, its speed and the injection status.") },
-                { img: "start_capture.png", caption: qsTr("Capture button and status on the menu bar") },
-                { text: qsTr("3. In Active Rules press \"Open in Tracker\" on the rules you want to watch. Their variables appear in the Variable Manager and update live.") },
-                { img: "start_open_tracker.png", caption: qsTr("\"Open in Tracker\" on a rule card") },
-                { text: qsTr("4. File > Clear > Clear Flow (Ctrl+L) empties the packet list.") }
-            ]
-        },
-        {
-            key: "rules",
-            title: qsTr("Active Rules"),
-            blocks: [
-                { text: qsTr("A rule describes which packets to catch (source / destination IP and port, protocol) and how to read their payload (a list of typed variables).\n\n"
-                             + "Active Rules lists only the rules that are switched on. \"Open in Tracker\" adds the rule to the Variable Manager, pressing it again (\"✓ In Tracker\") removes it. \"Details\" shows where the rule listens.") },
-                { img: "rules_card.png", caption: qsTr("A rule card with its details open") },
-                { text: qsTr("Rules are created and edited in developer mode (Rule Manager). Every rule has an Injection Prefix: the dataref prefix that is used when a value of this rule is injected (<prefix>_value[i] and <prefix>_enabled[i]).") },
-                { img: "rules_prefix.png", caption: qsTr("Injection Prefix field on a rule (developer mode)") },
-                { text: qsTr("Rules are saved automatically. File > Save Location shows where the rules file is. From there you can open its folder, move the rules to another file, open another rules file or go back to the default location.") },
-                { img: "rules_save_location.png", caption: qsTr("File > Save Location") }
-            ]
-        },
-        {
-            key: "vars",
-            title: qsTr("Variable Manager & Injection"),
-            blocks: [
-                { text: qsTr("Each tracked rule is shown as a card with its variables and their latest values. Cards are placed side by side when there is room. Window > Variable Manager > Stacked puts them under each other.") },
-                { img: "vars_cards.png", caption: qsTr("Variable Manager cards") },
-                { text: qsTr("Injection: double-click a value, type a new one and press Enter. Esc cancels editing.") },
-                { img: "vars_edit.png", caption: qsTr("Typing a new value") },
-                { text: qsTr("The injected value is forced and shown in red. The grey value on its left is the real value. For outgoing data, where the real value can not be seen any more, it is the last value before the injection. Press ✕ on the right of the row to stop the injection, the value goes back to normal.") },
-                { img: "vars_injected.png", caption: qsTr("Injected value (red), real value (grey) and ✕") },
-                { text: qsTr("Injection needs a connection to the simulator and an Injection Prefix on the rule. Settings > Injection (or the Injection label on the menu bar) shows the connection. With Auto connect on, it tries to connect at start and then every 3 seconds. \"Clear All Injections\" releases every injected value. All injections are also released when the application closes.") },
-                { img: "vars_injection_dialog.png", caption: qsTr("Settings > Injection") }
-            ]
-        },
-        {
-            key: "filters",
-            title: qsTr("Traffic Flow & Filters"),
-            blocks: [
-                { text: qsTr("Traffic Flow lists the captured packets. Click a packet to see its parsed variables and hex dump in Package Details.\n\n"
-                             + "Auto-scroll keeps the newest packet in view. Scroll up to pause it, scroll back to the bottom (or press \"↓ Latest\") to continue. Auto-scroll and the visible columns are set in Window > Traffic Flow.") },
-                { img: "flow_table.png", caption: qsTr("Traffic Flow") },
-                { text: qsTr("Type a query in the filter bar and press Enter. Syntax: <column> <operator> <value>. Click the ? in the bar for a clickable list.") },
-                { img: "flow_filter.png", caption: qsTr("Filter bar") },
-                { text: qsTr("Settings > Display Filters shows only mismatched, OK or corrupted packets. Settings > Capture > Checksum Control switches the checksum check on or off.\n\n"
-                             + "File > Save > Save Flow as JSON (Ctrl+S) writes the packets to a file. When Only Visible Packets is ticked, only the packets that pass the current filters are saved. File > Import > Import Flow as JSON (Ctrl+O) loads a saved flow. Imported packets are marked \"Imported\".") },
-                { img: "file_menu.png", caption: qsTr("File > Save") },
-                { text: qsTr("Filter examples:") },
-                { queries: true }
-            ]
-        },
-        {
-            key: "details",
-            title: qsTr("Package Details & Reprocess"),
-            blocks: [
-                { text: qsTr("Package Details shows the packet selected in Traffic Flow: its header information, the parsed variables (name, type, value) and an ASCII / hex dump of the payload. Open it from Window > Package Details.") },
-                { img: "details_panel.png", caption: qsTr("Package Details") },
-                { text: qsTr("Reprocess (developer mode) runs a packet that was already captured through the current rules again. Use it after changing a rule (ports, variable scheme, endianness...) to see how that packet is parsed now, without capturing it again. Imported packets can be reprocessed too.\n\n"
-                             + "1. Change the rule in Rule Manager.\n"
-                             + "2. Select the packet in Traffic Flow.\n"
-                             + "3. Press \"↻ Reprocess Packet\" in the Package Details header.") },
-                { img: "details_reprocess.png", caption: qsTr("Reprocess button and the \"Reprocessed\" mark") },
-                { text: qsTr("The original bytes of the packet are kept, only the way they are read changes. The packet is marked \"Reprocessed\" and its row in Traffic Flow is updated. The row may disappear if it no longer passes the display filters.\n\n"
-                             + "If no active rule matches the packet, it is left unchanged. Packets removed with Clear Flow can not be reprocessed. The checksum result is the one from capture time, it is ignored if Checksum Control is now off.") }
-            ]
-        },
-        {
-            key: "panels",
-            title: qsTr("Panels & Layout"),
-            blocks: [
-                { text: qsTr("Every panel can be closed with its ✕ and reopened from the Window menu. The box on the left of a panel name opens or closes it. Variable Manager and Traffic Flow also have their own options in a submenu. The remaining panels grow to fill the space.") },
-                { img: "panels_window_menu.png", caption: qsTr("Window menu") },
-                { text: qsTr("Panel sizes, open panels and every other setting are saved and restored on the next start. User and developer modes keep their own layouts.\n\n"
-                             + "Window > Reset Layout restores the default layout of the current mode.") }
-            ]
-        },
-        {
-            key: "dev",
-            title: qsTr("Developer Mode"),
-            devOnly: true,
-            blocks: [
-                { text: qsTr("Developer mode shows the Rule Manager, where rules are created and edited, all panels and the Reprocess button. To enter it, click the Settings title 7 times and type the developer PIN (default 0000).") },
-                { img: "dev_pin.png", caption: qsTr("Developer PIN") },
-                { text: qsTr("Settings > Developer Settings has Change Developer PIN and Exit Developer Mode. Clicking Settings 7 times again also goes back to user mode.") },
-                { img: "dev_settings.png", caption: qsTr("Settings > Developer Settings") }
-            ]
-        },
-        {
-            key: "keys",
-            title: qsTr("Keyboard Shortcuts"),
-            mono: true,
-            blocks: [
-                { text: qsTr("F5          Start / stop capture\n"
-                             + "Ctrl+L      Clear flow\n"
-                             + "Ctrl+S      Save flow as JSON\n"
-                             + "Ctrl+O      Import flow from JSON\n"
-                             + "F1          Help\n"
-                             + "Enter       Apply filter / injected value\n"
-                             + "Esc         Clear filter / cancel editing") }
-            ]
-        },
-        {
-            key: "about",
-            title: qsTr("About"),
-            blocks: [
-                { text: qsTr("Packet Sniffer - EPST Packet Inspector Tool\n\n"
-                             + "Captures UDP / TCP packets with Npcap, parses their payload with user defined rules, and can inject values through datarefs.") }
-            ]
-        }
-    ]
+[Languages]
+Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
-    // Moda gore listelenen konular (Help menusu de bunu kullanir)
-    readonly property var shownTopics: root.topics.filter(pTopic => !pTopic.devOnly || root.developerMode)
+[CustomMessages]
+turkish.ShortcutsGroup=Kısayollar:
+english.ShortcutsGroup=Shortcuts:
+turkish.DesktopIcon=Masaüstüne kısayol oluştur
+english.DesktopIcon=Create a desktop shortcut
+turkish.StartMenuIcon=Başlat menüsüne ekle
+english.StartMenuIcon=Add to the Start menu
+turkish.NpcapTitle=Npcap
+english.NpcapTitle=Npcap
+turkish.NpcapSubtitle=Paket yakalama sürücüsü
+english.NpcapSubtitle=Packet capture driver
+turkish.NpcapInfo=Bu bilgisayarda Npcap bulunamadı. Packet Sniffer'ın paket yakalayabilmesi için Npcap gereklidir.%n%nİşaretli bırakırsanız Npcap resmi siteden (npcap.com) indirilir ve kurulumu açılır.
+english.NpcapInfo=Npcap was not found on this computer. Packet Sniffer needs Npcap to capture packets.%n%nIf checked, Npcap is downloaded from the official site (npcap.com) and its installer is opened.
+turkish.NpcapOption=Npcap'i şimdi indir ve kur (internet bağlantısı gerekir)
+english.NpcapOption=Download and install Npcap now (internet connection required)
+turkish.NpcapDownloading=Npcap indiriliyor...
+english.NpcapDownloading=Downloading Npcap...
+turkish.NpcapDownloadFailed=Npcap indirilemedi:%n%1%n%nPacket Sniffer yine de kurulacak.%nNpcap indirme sayfası tarayıcıda açılsın mı?
+english.NpcapDownloadFailed=Npcap could not be downloaded:%n%1%n%nPacket Sniffer will still be installed.%nOpen the Npcap download page in your browser?
+turkish.NpcapRunInfo=Şimdi Npcap kurulumu açılacak.%n%nAdımları takip edin ve "Install Npcap in WinPcap API-compatible Mode" seçeneğini işaretli bırakın.
+english.NpcapRunInfo=The Npcap installer will open now.%n%nFollow its steps and keep "Install Npcap in WinPcap API-compatible Mode" checked.
+turkish.NpcapInstalling=Npcap kuruluyor...
+english.NpcapInstalling=Installing Npcap...
+turkish.NpcapNotInstalled=Npcap kurulmadı. Npcap kurulana kadar paket yakalama çalışmaz.%n%nNpcap indirme sayfası şimdi açılsın mı?
+english.NpcapNotInstalled=Npcap was not installed. Packet capture will not work until Npcap is installed.%n%nOpen the Npcap download page now?
+turkish.ReadyNpcap=Npcap:
+english.ReadyNpcap=Npcap:
+turkish.ReadyNpcapFound=Kurulu
+english.ReadyNpcapFound=Already installed
+turkish.ReadyNpcapInstall=İndirilecek ve kurulumu açılacak
+english.ReadyNpcapInstall=Will be downloaded and its installer opened
+turkish.ReadyNpcapSkip=Kurulmayacak (paket yakalama çalışmaz)
+english.ReadyNpcapSkip=Will not be installed (packet capture will not work)
+turkish.OpenNpcapPage=Npcap indirme sayfasını aç (paket yakalama için gerekli)
+english.OpenNpcapPage=Open the Npcap download page (required for packet capture)
+turkish.InstallingRuntime=Microsoft Visual C++ Runtime kuruluyor...
+english.InstallingRuntime=Installing Microsoft Visual C++ Runtime...
+turkish.RemoveUserData=Kurallarınız ve ayarlarınız da silinsin mi?%n%n(Npcap kaldırılmaz.)
+english.RemoveUserData=Also delete your rules and settings?%n%n(Npcap is not removed.)
 
-    readonly property var currentTopic:
-    {
-        for (let i = 0; i < root.shownTopics.length; ++i)
-        {
-            if (root.shownTopics[i].key === root.currentKey)
-            {
-                return root.shownTopics[i];
-            }
-        }
-        return root.shownTopics[0];
-    }
+[Tasks]
+Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:ShortcutsGroup}"
+Name: "startmenuicon"; Description: "{cm:StartMenuIcon}"; GroupDescription: "{cm:ShortcutsGroup}"
 
-    // Konu degisince en uste don
-    onCurrentTopicChanged: bodyScroll.ScrollBar.vertical.position = 0
+[Files]
+; SourceDir (C:\PacketSniffer_Dist) icindeki her sey. vc_redist ayrica gecici klasore alinir.
+Source: "*"; DestDir: "{app}"; Excludes: "vc_redist*.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall skipifsourcedoesntexist
 
-    RowLayout
-    {
-        Layout.fillWidth: true
-        Layout.fillHeight: true
-        spacing: 12
+[Icons]
+Name: "{autoprograms}\Packet Sniffer"; Filename: "{app}\appPacketSniffer.exe"; Tasks: startmenuicon
+Name: "{autodesktop}\Packet Sniffer"; Filename: "{app}\appPacketSniffer.exe"; Tasks: desktopicon
 
-        // Basliklar
-        ListView
-        {
-            id: topicList
-            Layout.preferredWidth: 210
-            Layout.fillHeight: true
-            clip: true
-            spacing: 2
-            model: root.shownTopics
+[Run]
+; MSVC runtime (zaten kuruluysa hemen kapanir)
+Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "{cm:InstallingRuntime}"; Flags: waituntilterminated skipifdoesntexist
+; Bitis ekrani secenekleri
+Filename: "{#NpcapPage}"; Description: "{cm:OpenNpcapPage}"; Flags: shellexec postinstall skipifsilent; Check: NpcapMissing
+Filename: "{app}\appPacketSniffer.exe"; Description: "{cm:LaunchProgram,Packet Sniffer}"; Flags: nowait postinstall skipifsilent
 
-            delegate: Rectangle
-            {
-                readonly property bool isCurrent: modelData.key === root.currentTopic.key
-                width: topicList.width
-                height: 32
-                radius: 5
-                color: isCurrent ? "#313244" : (topicMouse.containsMouse ? "#26273a" : "transparent")
+[Code]
+var
+  NpcapPage: TInputOptionWizardPage;
+  DownloadPage: TDownloadWizardPage;
+  NpcapFoundAtStart: Boolean;
+  NpcapDownloaded: Boolean;
 
-                Text
-                {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    verticalAlignment: Text.AlignVCenter
-                    text: modelData.title
-                    color: parent.isCurrent ? "#89b4fa" : "#cdd6f4"
-                    font.pixelSize: 12
-                    font.bold: parent.isCurrent
-                    elide: Text.ElideRight
-                }
-                MouseArea
-                {
-                    id: topicMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.currentKey = modelData.key
-                }
-            }
-        }
+// Npcap kurulu mu? (System32 Npcap klasorundeki wpcap.dll ya da kayit defteri anahtari)
+function NpcapInstalled: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{sys}\Npcap\wpcap.dll'))
+            or RegKeyExists(HKLM32, 'SOFTWARE\Npcap')
+            or RegKeyExists(HKLM64, 'SOFTWARE\Npcap');
+end;
 
-        Rectangle
-        {
-            Layout.fillHeight: true
-            implicitWidth: 1
-            color: "#313244"
-        }
+// [Run] bolumu icin: bitis ekraninda Npcap hala yoksa sayfa secenegi gosterilir
+function NpcapMissing: Boolean;
+begin
+  Result := not NpcapInstalled;
+end;
 
-        // Aciklama
-        ScrollView
-        {
-            id: bodyScroll
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
-            contentWidth: availableWidth
+procedure OpenNpcapPage;
+var
+  tErrorCode: Integer;
+begin
+  ShellExec('open', '{#NpcapPage}', '', '', SW_SHOWNORMAL, ewNoWait, tErrorCode);
+end;
 
-            ColumnLayout
-            {
-                width: bodyScroll.availableWidth - 12
-                spacing: 10
+function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
+begin
+  Result := True;
+end;
 
-                Label
-                {
-                    text: root.currentTopic.title
-                    color: "#cba6f7"
-                    font.bold: true
-                    font.pixelSize: 14
-                }
+procedure InitializeWizard;
+begin
+  NpcapFoundAtStart := NpcapInstalled;
+  NpcapDownloaded := False;
 
-                Repeater
-                {
-                    model: root.currentTopic.blocks
+  // Npcap sayfasi: kisayollar (Tasks) sayfasindan hemen sonra
+  NpcapPage := CreateInputOptionPage(wpSelectTasks,
+    CustomMessage('NpcapTitle'), CustomMessage('NpcapSubtitle'),
+    CustomMessage('NpcapInfo'), False, False);
+  NpcapPage.Add(CustomMessage('NpcapOption'));
+  NpcapPage.Values[0] := True;
 
-                    // Blok turune gore paragraf / resim / sorgu listesi
-                    ColumnLayout
-                    {
-                        id: block
-                        readonly property bool isText: modelData.text !== undefined
-                        readonly property bool isImage: modelData.img !== undefined
-                        readonly property bool isQueries: modelData.queries === true
-                        Layout.fillWidth: true
-                        // Bulunamayan resim yer kaplamasin
-                        visible: !block.isImage || shotImage.status === Image.Ready
-                        spacing: 4
+  DownloadPage := CreateDownloadPage(CustomMessage('NpcapTitle'), CustomMessage('NpcapDownloading'), @OnDownloadProgress);
+end;
 
-                        Text
-                        {
-                            visible: block.isText
-                            Layout.fillWidth: true
-                            text: block.isText ? modelData.text : ""
-                            color: "#bac2de"
-                            font.pixelSize: 12
-                            font.family: root.currentTopic.mono === true ? "Consolas" : ""
-                            wrapMode: Text.WordWrap
-                            lineHeight: 1.15
-                        }
+// Npcap zaten kuruluysa Npcap sayfasi hic gosterilmez
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = NpcapPage.ID) and NpcapFoundAtStart;
+end;
 
-                        // Ekran goruntusu: kucuk gosterilir, tiklayinca buyur
-                        Rectangle
-                        {
-                            visible: block.isImage
-                            Layout.preferredWidth: shotImage.paintedWidth + 2
-                            Layout.preferredHeight: shotImage.paintedHeight + 2
-                            Layout.leftMargin: 8
-                            Layout.topMargin: 2
-                            color: "transparent"
-                            border.color: shotMouse.containsMouse ? "#89b4fa" : "#45475a"
-                            radius: 4
+function WantNpcap: Boolean;
+begin
+  Result := (not NpcapFoundAtStart) and NpcapPage.Values[0];
+end;
 
-                            Image
-                            {
-                                id: shotImage
-                                x: 1
-                                y: 1
-                                source: block.isImage ? Qt.resolvedUrl(root.kImageDir + modelData.img) : ""
-                                // Gercek boyutunda; sigmazsa (blok genisligi kaydirma alanindan) orantili kuculur
-                                width: Math.min(sourceSize.width / root.kPixelRatio, bodyScroll.availableWidth - 32)
-                                height: Math.min(sourceSize.height / root.kPixelRatio, root.kMaxImageHeight)
-                                fillMode: Image.PreserveAspectFit
-                                horizontalAlignment: Image.AlignLeft
-                                verticalAlignment: Image.AlignTop
-                                // mipmap kapali: kucultmede yaziyi bulaniklastiriyordu
-                                smooth: true
-                            }
-                            MouseArea
-                            {
-                                id: shotMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked:
-                                {
-                                    zoomPopup.source = shotImage.source;
-                                    zoomPopup.caption = modelData.caption || "";
-                                    zoomPopup.open();
-                                }
-                            }
-                            ToolTip.visible: shotMouse.containsMouse
-                            ToolTip.delay: 600
-                            ToolTip.text: qsTr("Click to enlarge")
-                        }
-                        Text
-                        {
-                            visible: block.isImage && (modelData.caption || "") !== ""
-                            Layout.leftMargin: 8
-                            Layout.bottomMargin: 4
-                            text: modelData.caption || ""
-                            color: "#7f849c"
-                            font.pixelSize: 10
-                            font.italic: true
-                        }
+// "Kurulmaya hazir" ozetine Npcap durumunu ekle
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+                         MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  Result := '';
+  if MemoDirInfo <> '' then
+  begin
+    Result := Result + MemoDirInfo + NewLine + NewLine;
+  end;
+  if MemoTasksInfo <> '' then
+  begin
+    Result := Result + MemoTasksInfo + NewLine + NewLine;
+  end;
 
-                        // Filtre sorgulari (FilterBar'daki listenin aynisi)
-                        Repeater
-                        {
-                            model: block.isQueries ? captureController.filterHelp() : []
+  Result := Result + CustomMessage('ReadyNpcap') + NewLine + Space;
+  if NpcapFoundAtStart then
+  begin
+    Result := Result + CustomMessage('ReadyNpcapFound');
+  end
+  else if WantNpcap then
+  begin
+    Result := Result + CustomMessage('ReadyNpcapInstall');
+  end
+  else
+  begin
+    Result := Result + CustomMessage('ReadyNpcapSkip');
+  end;
+end;
 
-                            RowLayout
-                            {
-                                Layout.fillWidth: true
-                                spacing: 0
-                                Text
-                                {
-                                    Layout.preferredWidth: 190
-                                    text: modelData.query
-                                    color: "#a6e3a1"
-                                    font.family: "Consolas"
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                }
-                                Text
-                                {
-                                    Layout.fillWidth: true
-                                    text: modelData.definition
-                                    color: "#bac2de"
-                                    font.pixelSize: 11
-                                    wrapMode: Text.WordWrap
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+// "Kur" butonuna basilinca once Npcap indirilir (basarisiz olursa uygulama yine kurulur)
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if (CurPageID = wpReady) and WantNpcap then
+  begin
+    DownloadPage.Clear;
+    DownloadPage.Add('{#NpcapUrl}', 'npcap-setup.exe', '');
+    DownloadPage.Show;
+    try
+      try
+        DownloadPage.Download;
+        NpcapDownloaded := True;
+      except
+        if MsgBox(FmtMessage(CustomMessage('NpcapDownloadFailed'), [GetExceptionMessage]),
+                  mbError, MB_YESNO) = IDYES then
+        begin
+          OpenNpcapPage;
+        end;
+      end;
+    finally
+      DownloadPage.Hide;
+    end;
+  end;
+end;
 
-    // Buyutulmus ekran goruntusu (tiklayinca ya da Esc ile kapanir)
-    Popup
-    {
-        id: zoomPopup
-        property url source
-        property string caption: ""
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        modal: true
-        padding: 10
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+// Dosyalar kopyalandiktan sonra indirilen Npcap kurulumunu ac ve bitmesini bekle
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  tResultCode: Integer;
+begin
+  if (CurStep = ssPostInstall) and NpcapDownloaded then
+  begin
+    MsgBox(CustomMessage('NpcapRunInfo'), mbInformation, MB_OK);
+    WizardForm.StatusLabel.Caption := CustomMessage('NpcapInstalling');
 
-        Overlay.modal: Rectangle
-        {
-            color: "#aa000000"
-        }
-        background: Rectangle
-        {
-            color: "#181825"
-            border.color: "#89b4fa"
-            radius: 8
-        }
+    // /winpcap_mode=yes : Npcap penceresinde WinPcap uyumlu mod isaretli gelir
+    Exec(ExpandConstant('{tmp}\npcap-setup.exe'), '/winpcap_mode=yes', '',
+         SW_SHOWNORMAL, ewWaitUntilTerminated, tResultCode);
 
-        contentItem: ColumnLayout
-        {
-            spacing: 6
-            Image
-            {
-                id: zoomImage
-                source: zoomPopup.source
-                // Cekildigi boyutta gosterilir; pencereye sigmazsa kucultulur
-                readonly property real kNaturalWidth: sourceSize.width / root.kPixelRatio
-                readonly property real kNaturalHeight: sourceSize.height / root.kPixelRatio
-                readonly property real kScale: Math.min(1.0,
-                                                       (zoomPopup.parent.width - 80) / Math.max(1, kNaturalWidth),
-                                                       (zoomPopup.parent.height - 120) / Math.max(1, kNaturalHeight))
-                Layout.preferredWidth: kNaturalWidth * kScale
-                Layout.preferredHeight: kNaturalHeight * kScale
-                fillMode: Image.PreserveAspectFit
-                smooth: true
+    if not NpcapInstalled then
+    begin
+      if MsgBox(CustomMessage('NpcapNotInstalled'), mbConfirmation, MB_YESNO) = IDYES then
+      begin
+        OpenNpcapPage;
+      end;
+    end;
+  end;
+end;
 
-                MouseArea
-                {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: zoomPopup.close()
-                }
-            }
-            Text
-            {
-                visible: zoomPopup.caption !== ""
-                text: zoomPopup.caption
-                color: "#a6adc8"
-                font.pixelSize: 11
-                font.italic: true
-            }
-        }
-    }
-}
+// Kaldirirken: kurallar ve ayarlar da silinsin mi? (varsayilan: Hayir)
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
+  begin
+    if MsgBox(CustomMessage('RemoveUserData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    begin
+      DelTree(ExpandConstant('{userappdata}\EPST\PacketSniffer'), True, True, True);
+      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\EPST\PacketSniffer');
+    end;
+  end;
+end;
