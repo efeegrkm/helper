@@ -1,15 +1,4 @@
-PacketSniffer v5 - RuleManagerPanel.qml ve sonrasi (bu guncellemede eklenen yorumlar cikarildi, eski yorumlar duruyor)
-  qml/components/RuleManagerPanel.qml (1963 satir)
-  qml/components/VariableTrackerPanel.qml (467 satir)
-  qml/components/PacketInspectorPanel.qml (446 satir)
-  qml/components/HelpDialog.qml (473 satir)
-  qml/components/AppMenuBar.qml (557 satir)
-  qml/components/ConfirmDialog.qml (58 satir)
-  qml/components/StructLibraryDialog.qml (139 satir)
-
-================================================================================
-== qml/components/RuleManagerPanel.qml  (1963 satir)
-================================================================================
+== qml/components/RuleManagerPanel.qml (2009 satir) - hic yorum satiri yok
 
 import QtQuick
 import QtQuick.Controls
@@ -80,7 +69,6 @@ Rectangle
                             || (k + 1 < tRows.length && tRows[k + 1].kind === "var" && tRows[k + 1].groupId === pRow.groupId));
     }
 
-    // Kural adina gore dataref oneki (Variable Manager injection icin kullanir). Bos = injection yok.
     function injectPrefixByRule(pRuleName)
     {
         for (let i = 0; i < rulesModel.count; ++i)
@@ -121,13 +109,22 @@ Rectangle
         return makeSchemeRow("var", tType, tName, tSize, pGroupId);
     }
 
+    function isValidRow(pList, pIndex)
+    {
+        return pList !== null && pList !== undefined && pIndex >= 0 && pIndex < pList.count;
+    }
+
     function isValueRow(pRow)
     {
-        return pRow.rowKind !== "struct" && pRow.typeName !== "reserved";
+        return pRow !== null && pRow !== undefined && pRow.rowKind !== "struct" && pRow.typeName !== "reserved";
     }
 
     function valueRowCount(pList)
     {
+        if (!pList)
+        {
+            return 0;
+        }
         let tCount = 0;
         for (let j = 0; j < pList.count; ++j)
         {
@@ -141,6 +138,10 @@ Rectangle
 
     function nextGroupId(pList)
     {
+        if (!pList)
+        {
+            return 1;
+        }
         let tMax = 0;
         for (let j = 0; j < pList.count; ++j)
         {
@@ -151,6 +152,10 @@ Rectangle
 
     function groupEnd(pList, pHeaderIndex)
     {
+        if (!isValidRow(pList, pHeaderIndex))
+        {
+            return pHeaderIndex + 1;
+        }
         let tGroupId = pList.get(pHeaderIndex).groupId;
         let k = pHeaderIndex + 1;
         while (k < pList.count && pList.get(k).rowKind !== "struct" && pList.get(k).groupId === tGroupId)
@@ -162,6 +167,10 @@ Rectangle
 
     function headerIndexOf(pList, pRowIndex)
     {
+        if (!isValidRow(pList, pRowIndex))
+        {
+            return -1;
+        }
         let tGroupId = pList.get(pRowIndex).groupId;
         for (let k = pRowIndex; k >= 0; --k)
         {
@@ -177,6 +186,10 @@ Rectangle
     function structFields(pList, pHeaderIndex)
     {
         let tFields = [];
+        if (!isValidRow(pList, pHeaderIndex))
+        {
+            return tFields;
+        }
         let tEnd = groupEnd(pList, pHeaderIndex);
         for (let k = pHeaderIndex + 1; k < tEnd; ++k)
         {
@@ -189,6 +202,10 @@ Rectangle
     function structBytes(pList, pHeaderIndex)
     {
         let tTotal = 0;
+        if (!isValidRow(pList, pHeaderIndex))
+        {
+            return tTotal;
+        }
         let tEnd = groupEnd(pList, pHeaderIndex);
         for (let k = pHeaderIndex + 1; k < tEnd; ++k)
         {
@@ -200,6 +217,10 @@ Rectangle
     function rowOffset(pList, pRowIndex)
     {
         let tOffset = 0;
+        if (!isValidRow(pList, pRowIndex))
+        {
+            return tOffset;
+        }
         for (let k = 0; k < pRowIndex; ++k)
         {
             if (pList.get(k).rowKind !== "struct")
@@ -212,7 +233,7 @@ Rectangle
 
     function valueIndexOf(pList, pRowIndex)
     {
-        if (!isValueRow(pList.get(pRowIndex)))
+        if (!isValidRow(pList, pRowIndex) || !isValueRow(pList.get(pRowIndex)))
         {
             return -1;
         }
@@ -229,6 +250,10 @@ Rectangle
 
     function isGroupTail(pList, pRowIndex)
     {
+        if (!isValidRow(pList, pRowIndex))
+        {
+            return false;
+        }
         let tRow = pList.get(pRowIndex);
         if (tRow.groupId === 0)
         {
@@ -246,7 +271,7 @@ Rectangle
     {
         let tNumber = 1;
         let tUsed = {};
-        for (let j = 0; j < pList.count; ++j)
+        for (let j = 0; pList && j < pList.count; ++j)
         {
             if (pList.get(j).rowKind === "struct")
             {
@@ -273,14 +298,43 @@ Rectangle
 
     function addVarToStruct(pList, pHeaderIndex)
     {
+        if (!isValidRow(pList, pHeaderIndex))
+        {
+            return;
+        }
         let tGroupId = pList.get(pHeaderIndex).groupId;
         let tEnd = groupEnd(pList, pHeaderIndex);
         pList.insert(tEnd, makeSchemeRow("var", "uint32", "var_" + (tEnd - pHeaderIndex), 4, tGroupId));
         root.rulesModified();
     }
 
+    function removeRow(pList, pIndex)
+    {
+        if (!isValidRow(pList, pIndex))
+        {
+            return;
+        }
+        pList.remove(pIndex);
+        root.rulesModified();
+    }
+
+    function removeRule(pIndex)
+    {
+        if (pIndex < 0 || pIndex >= rulesModel.count)
+        {
+            return;
+        }
+        rulesModel.remove(pIndex);
+        root.updateActiveCount();
+        root.rulesModified();
+    }
+
     function removeStruct(pList, pHeaderIndex)
     {
+        if (!isValidRow(pList, pHeaderIndex))
+        {
+            return;
+        }
         let tEnd = groupEnd(pList, pHeaderIndex);
         pList.remove(pHeaderIndex, tEnd - pHeaderIndex);
         root.rulesModified();
@@ -288,6 +342,10 @@ Rectangle
 
     function saveStruct(pList, pHeaderIndex)
     {
+        if (!isValidRow(pList, pHeaderIndex))
+        {
+            return;
+        }
         let tName = String(pList.get(pHeaderIndex).varName).trim();
         if (tName === "")
         {
@@ -509,7 +567,6 @@ Rectangle
         };
     }
 
-    // AppData/PacketSniffer/rules.json
     function saveRulesNow()
     {
         saveTimer.stop();
@@ -521,7 +578,6 @@ Rectangle
         ruleManager.saveRules(exportRulesToJson());
     }
 
-    // Kural dosyasi degisince (File > Rules File) kurallari bastan yukle
     function reloadRules()
     {
         saveTimer.stop();
@@ -650,7 +706,6 @@ Rectangle
         }
     }
 
-    // Kullanici kartindaki kucuk hap buton (sadece yazisi kadar genis)
     component UserCardButton: Button
     {
         id: ucBtn
@@ -682,7 +737,6 @@ Rectangle
         anchors.margins: 12
         spacing: 10
 
-        // Panel Header
         RowLayout
         {
             Layout.fillWidth: true
@@ -718,7 +772,6 @@ Rectangle
             }
         }
 
-        // Rule card panel
         Item
         {
             Layout.fillWidth: true
@@ -728,7 +781,6 @@ Rectangle
             {
                 anchors.centerIn: parent
                 width: parent.width - 16
-                // Kullanici modunda sadece aktif kurallar gosterildigi icin aktif kural yoksa da bos sayilir
                 visible: root.developerMode ? rulesModel.count === 0 : root.activeRuleCount === 0
                 spacing: 8
                 Label
@@ -763,7 +815,6 @@ Rectangle
                 anchors.fill: parent
                 clip: true
                 model: rulesModel
-                // Kartlar arasi bosluk kartSlot'un icinde: gizlenen kural bosluk da birakmasin
                 spacing: 0
 
                 ScrollBar.vertical: ScrollBar
@@ -781,7 +832,6 @@ Rectangle
                     }
                 }
 
-                // Kullanici modunda sadece aktif kurallar gorunur. Gizlenen kart hic yer kaplamaz.
                 delegate: Item
                 {
                     id: cardSlot
@@ -819,9 +869,13 @@ Rectangle
                         {
                             let tRevision = root.schemeRevision;
                             let total = 0;
-                            for (let i = 0; i < model.schemeVariables.count; ++i)
+                            if (!ruleCard.scheme)
                             {
-                                total += model.schemeVariables.get(i).byteSize;
+                                return total;
+                            }
+                            for (let i = 0; i < ruleCard.scheme.count; ++i)
+                            {
+                                total += ruleCard.scheme.get(i).byteSize;
                             }
                             return total;
                         }
@@ -849,7 +903,6 @@ Rectangle
                                     elide: Text.ElideRight
                                 }
 
-                                // Kucuk "Open in Tracker" hap butonu + tiklanabilir "Details" yazisi
                                 RowLayout
                                 {
                                     Layout.fillWidth: true
@@ -868,7 +921,6 @@ Rectangle
                                         Layout.fillWidth: true
                                     }
 
-                                    // Tiklanabilir "Details" yazisi: detaylar alta dogru acilir
                                     Label
                                     {
                                         text: qsTr("Details") + (ruleCard.detailsOpen ? "  ▴" : "  ▾")
@@ -929,7 +981,6 @@ Rectangle
                                 }
                             }
 
-                            // name switch delate
                             RowLayout
                             {
                                 Layout.fillWidth: true
@@ -1040,16 +1091,10 @@ Rectangle
                                         radius: 4
                                         border.color: "#313244"
                                     }
-                                    onClicked:
-                                    {
-                                        rulesModel.remove(index);
-                                        root.updateActiveCount();
-                                        root.rulesModified();
-                                    }
+                                    onClicked: root.removeRule(index)
                                 }
                             }
 
-                            // IP ve Port Matris
                             GridLayout
                             {
                                 Layout.fillWidth: true
@@ -1149,8 +1194,6 @@ Rectangle
                                 }
                             }
 
-                            // Protokol secimi: bu kurala uyan paketlerden hangileri flow'a yazilsin.
-                            // Yakalama aninda uygulanir, yani sadece bundan sonra gelen paketleri etkiler.
                             RowLayout
                             {
                                 Layout.fillWidth: true
@@ -1172,7 +1215,6 @@ Rectangle
                                     checked: model.allowUdp !== false
                                     onClicked:
                                     {
-                                        // Son acik protokol kapatilamaz
                                         if (checked && model.allowTcp === false) return;
                                         rulesModel.setProperty(index, "allowUdp", !checked);
                                         root.rulesModified();
@@ -1199,7 +1241,6 @@ Rectangle
                                 }
                             }
 
-                            // Expected Size
                             RowLayout
                             {
                                 Layout.fillWidth: true
@@ -1295,7 +1336,6 @@ Rectangle
                                 }
                             }
 
-                            // Injection: sadece dataref oneki. Degerler Variable Manager'dan zorlanir.
                             RowLayout
                             {
                                 Layout.fillWidth: true
@@ -1336,7 +1376,6 @@ Rectangle
                                 }
                             }
 
-                            // Scheme
                             ColumnLayout
                             {
                                 Layout.fillWidth: true
@@ -1787,11 +1826,7 @@ Rectangle
                                                 SchemeIconButton
                                                 {
                                                     text: "✕"
-                                                    onClicked:
-                                                    {
-                                                        ruleCard.scheme.remove(index);
-                                                        root.rulesModified();
-                                                    }
+                                                    onClicked: root.removeRow(ruleCard.scheme, index)
                                                 }
                                             }
 
@@ -1974,219 +2009,3 @@ Rectangle
         }
     }
 }
-
-
-================================================================================
-== qml/components/VariableTrackerPanel.qml  (467 satir)
-================================================================================
-
-import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
-
-// Variable Manager: izlenen kurallarin degiskenlerini canli gosterir ve injection yapar.
-// Deger cift tiklanir, yeni deger yazilip Enter'a basilinca o degisken zorlanir (injected).
-// Zorlanan satir kirmizi gorunur, solunda soluk gri gercek deger, saginda birakmak icin ✕ olur.
-Rectangle
-{
-    id: root
-    color: "#181825"
-    border.color: "#313244"
-    border.width: 1
-
-    property var trackedRules: []
-    property var ruleSource: null
-    // "side": yer varsa kurallar yan yana, "stacked": alt alta
-    property string layoutMode: "side"
-
-    // Injection baslamadan hemen onceki son deger ("prefix|index" -> metin).
-    // Giden (TX) veride zorlanan deger kabloya ciktigi icin gercek deger artik gorulemez,
-    // gri alanda bu donmus deger gosterilir.
-    property var frozenValues: ({})
-
-    readonly property int kCardMinWidth: 240
-    readonly property int columnCount: root.layoutMode === "stacked" ? 1
-                                       : Math.max(1, Math.min(root.trackedRules.length,
-                                                              Math.floor((cardFlick.width + cardGrid.columnSpacing) / (root.kCardMinWidth + cardGrid.columnSpacing))))
-
-    signal closeRequested()
-    signal untrackRequested(string ruleName)
-    // Kullaniciya kisa bildirim (Main.qml'deki toast)
-    signal notifyRequested(string message, bool isError)
-
-    function rememberFrozen(pKey, pText)
-    {
-        let tMap = Object.assign({}, root.frozenValues);   // kopya: yeni nesne atayinca binding'ler guncellenir
-        tMap[pKey] = pText;
-        root.frozenValues = tMap;
-    }
-    function forgetFrozen(pKey)
-    {
-        let tMap = Object.assign({}, root.frozenValues);
-        delete tMap[pKey];
-        root.frozenValues = tMap;
-    }
-
-    function numberOf(pText)
-    {
-        if (pText === "true")
-        {
-            return 1;
-        }
-        if (pText === "false")
-        {
-            return 0;
-        }
-        return parseFloat(pText);
-    }
-
-    ColumnLayout
-    {
-        anchors.fill: parent
-        anchors.margins: 12
-        spacing: 10
-
-        // Baslik
-        RowLayout
-        {
-            Layout.fillWidth: true
-            Label
-            {
-                text: qsTr("Variable Manager")
-                color: "#cdd6f4"
-                font.bold: true
-                font.pixelSize: 15
-            }
-            Item
-            {
-                Layout.fillWidth: true
-            }
-            Rectangle
-            {
-                visible: injection.connected && injection.activeCount > 0
-                implicitWidth: injBadgeLabel.implicitWidth + 14
-                implicitHeight: 22
-                radius: 11
-                color: "#3e2029"
-                border.color: "#f38ba8"
-                Label
-                {
-                    id: injBadgeLabel
-                    anchors.centerIn: parent
-                    text: qsTr("INJECTING: %1").arg(injection.activeCount)
-                    color: "#f38ba8"
-                    font.bold: true
-                    font.pixelSize: 11
-                }
-            }
-            PanelCloseButton
-            {
-                onClicked: root.closeRequested()
-            }
-        }
-
-        Label
-        {
-            Layout.fillWidth: true
-            visible: root.trackedRules.length === 0
-            text: qsTr("Click \"Open in Tracker\" on a rule to track its variables here. Double-click a value to inject a new one.")
-            color: "#6c7086"
-            font.pixelSize: 11
-            wrapMode: Text.WordWrap
-        }
-
-        // Kural kartlari: yer varsa yan yana, yoksa (ya da "Stacked" secildiyse) alt alta
-        Flickable
-        {
-            id: cardFlick
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
-            contentWidth: width
-            contentHeight: cardGrid.implicitHeight
-            boundsBehavior: Flickable.StopAtBounds
-
-            ScrollBar.vertical: ScrollBar
-            {
-                visible: cardFlick.contentHeight > cardFlick.height + 1
-                contentItem: Rectangle
-                {
-                    implicitWidth: 5
-                    radius: 3
-                    color: "#45475a"
-                }
-            }
-
-            GridLayout
-            {
-                id: cardGrid
-                width: cardFlick.width - (cardFlick.contentHeight > cardFlick.height + 1 ? 10 : 0)
-                columns: root.columnCount
-                columnSpacing: 12
-                rowSpacing: 12
-
-                Repeater
-                {
-                    model: root.trackedRules
-
-                    Rectangle
-                    {
-                        id: trackCard
-                        readonly property string ruleName: modelData
-                        readonly property var rows: root.ruleSource ? (root.ruleSource.schemeRevision, root.ruleSource.trackerRowsByRule(ruleName)) : []
-                        readonly property var lastVals: captureController.lastValues[ruleName] || []
-                        // Bu kuralin dataref oneki (bos = injection yapilamaz)
-                        readonly property string injectPrefix: root.ruleSource ? root.ruleSource.injectPrefixByRule(ruleName) : ""
-
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1   // butun kartlar esit genislikte
-                        Layout.alignment: Qt.AlignTop
-                        implicitHeight: trackLayout.implicitHeight + 16
-                        color: "#1e1e2e"
-                        radius: 8
-                        border.color: "#a6e3a1"
-                        border.width: 1
-
-                        ColumnLayout
-                        {
-                            id: trackLayout
-                            anchors.fill: parent
-                            anchors.margins: 8
-                            spacing: 2
-
-                            RowLayout
-                            {
-                                Layout.fillWidth: true
-                                Layout.bottomMargin: 4
-                                Label
-                                {
-                                    Layout.fillWidth: true
-                                    text: trackCard.ruleName
-                                    color: "#cdd6f4"
-                                    font.bold: true
-                                    font.pixelSize: 12
-                                    elide: Text.ElideRight
-                                }
-                                PanelCloseButton
-                                {
-                                    ToolTip.text: qsTr("Stop tracking this rule")
-                                    onClicked: root.untrackRequested(trackCard.ruleName)
-                                }
-                            }
-
-                            Label
-                            {
-                                visible: trackCard.rows.length === 0
-                                text: qsTr("Rule not found or has no variables.")
-                                color: "#6c7086"
-                                font.pixelSize: 11
-                            }
-
-                            Repeater
-                            {
-                                model: trackCard.rows
-
-                                Rectangle
-                                {
-                                    id: varRow
-                                    readonly property bool isHeader: mode
