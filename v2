@@ -1,20 +1,2 @@
-    function deleteStruct(pName)
-    {
-        let tOk = ruleManager.deleteStructFromLibrary(pName);
-        root.notifyRequested(tOk ? qsTr("Struct '%1' deleted.").arg(pName)
-                                 : qsTr("Could not delete struct '%1'.").arg(pName), !tOk);
-    }
-
-
-                    onClicked:
-                    {
-                        let tName = modelData.structName;
-                        let tDialog = root;
-                        deleteConfirm.ask(qsTr("Delete Struct"),
-                                          qsTr("Delete the saved struct '%1'?").arg(tName),
-                                          qsTr("Delete"),
-                                          function()
-                                          {
-                                              tDialog.deleteStruct(tName);
-                                          });
-                    }
+cd /d C:\PrimeSniffer_Dist
+C:\Qt\6.8.3\msvc2022_64\bin\windeployqt.exe --release --qmldir C:\workspace\projects\PacketSniffer\qml --compiler-runtime prime-sniffer.exe
