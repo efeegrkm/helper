@@ -1,0 +1,2184 @@
+PacketSniffer v5 - VariableTrackerPanel.qml ve sonrasi (bu guncellemede eklenen yorumlar cikarildi, eski yorumlar duruyor)
+  qml/components/VariableTrackerPanel.qml (467 satir)
+  qml/components/PacketInspectorPanel.qml (446 satir)
+  qml/components/HelpDialog.qml (473 satir)
+  qml/components/AppMenuBar.qml (557 satir)
+  qml/components/ConfirmDialog.qml (58 satir)
+  qml/components/StructLibraryDialog.qml (139 satir)
+
+================================================================================
+== qml/components/VariableTrackerPanel.qml  (467 satir)
+================================================================================
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Variable Manager: izlenen kurallarin degiskenlerini canli gosterir ve injection yapar.
+// Deger cift tiklanir, yeni deger yazilip Enter'a basilinca o degisken zorlanir (injected).
+// Zorlanan satir kirmizi gorunur, solunda soluk gri gercek deger, saginda birakmak icin ✕ olur.
+Rectangle
+{
+    id: root
+    color: "#181825"
+    border.color: "#313244"
+    border.width: 1
+
+    property var trackedRules: []
+    property var ruleSource: null
+    // "side": yer varsa kurallar yan yana, "stacked": alt alta
+    property string layoutMode: "side"
+
+    // Injection baslamadan hemen onceki son deger ("prefix|index" -> metin).
+    // Giden (TX) veride zorlanan deger kabloya ciktigi icin gercek deger artik gorulemez,
+    // gri alanda bu donmus deger gosterilir.
+    property var frozenValues: ({})
+
+    readonly property int kCardMinWidth: 240
+    readonly property int columnCount: root.layoutMode === "stacked" ? 1
+                                       : Math.max(1, Math.min(root.trackedRules.length,
+                                                              Math.floor((cardFlick.width + cardGrid.columnSpacing) / (root.kCardMinWidth + cardGrid.columnSpacing))))
+
+    signal closeRequested()
+    signal untrackRequested(string ruleName)
+    // Kullaniciya kisa bildirim (Main.qml'deki toast)
+    signal notifyRequested(string message, bool isError)
+
+    function rememberFrozen(pKey, pText)
+    {
+        let tMap = Object.assign({}, root.frozenValues);   // kopya: yeni nesne atayinca binding'ler guncellenir
+        tMap[pKey] = pText;
+        root.frozenValues = tMap;
+    }
+    function forgetFrozen(pKey)
+    {
+        let tMap = Object.assign({}, root.frozenValues);
+        delete tMap[pKey];
+        root.frozenValues = tMap;
+    }
+
+    function numberOf(pText)
+    {
+        if (pText === "true")
+        {
+            return 1;
+        }
+        if (pText === "false")
+        {
+            return 0;
+        }
+        return parseFloat(pText);
+    }
+
+    ColumnLayout
+    {
+        anchors.fill: parent
+        anchors.margins: 12
+        spacing: 10
+
+        // Baslik
+        RowLayout
+        {
+            Layout.fillWidth: true
+            Label
+            {
+                text: qsTr("Variable Manager")
+                color: "#cdd6f4"
+                font.bold: true
+                font.pixelSize: 15
+            }
+            Item
+            {
+                Layout.fillWidth: true
+            }
+            Rectangle
+            {
+                visible: injection.connected && injection.activeCount > 0
+                implicitWidth: injBadgeLabel.implicitWidth + 14
+                implicitHeight: 22
+                radius: 11
+                color: "#3e2029"
+                border.color: "#f38ba8"
+                Label
+                {
+                    id: injBadgeLabel
+                    anchors.centerIn: parent
+                    text: qsTr("INJECTING: %1").arg(injection.activeCount)
+                    color: "#f38ba8"
+                    font.bold: true
+                    font.pixelSize: 11
+                }
+            }
+            PanelCloseButton
+            {
+                onClicked: root.closeRequested()
+            }
+        }
+
+        Label
+        {
+            Layout.fillWidth: true
+            visible: root.trackedRules.length === 0
+            text: qsTr("Click \"Open in Tracker\" on a rule to track its variables here. Double-click a value to inject a new one.")
+            color: "#6c7086"
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap
+        }
+
+        // Kural kartlari: yer varsa yan yana, yoksa (ya da "Stacked" secildiyse) alt alta
+        Flickable
+        {
+            id: cardFlick
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: width
+            contentHeight: cardGrid.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+
+            ScrollBar.vertical: ScrollBar
+            {
+                visible: cardFlick.contentHeight > cardFlick.height + 1
+                contentItem: Rectangle
+                {
+                    implicitWidth: 5
+                    radius: 3
+                    color: "#45475a"
+                }
+            }
+
+            GridLayout
+            {
+                id: cardGrid
+                width: cardFlick.width - (cardFlick.contentHeight > cardFlick.height + 1 ? 10 : 0)
+                columns: root.columnCount
+                columnSpacing: 12
+                rowSpacing: 12
+
+                Repeater
+                {
+                    model: root.trackedRules
+
+                    Rectangle
+                    {
+                        id: trackCard
+                        readonly property string ruleName: modelData
+                        readonly property var rows: root.ruleSource ? (root.ruleSource.schemeRevision, root.ruleSource.trackerRowsByRule(ruleName)) : []
+                        readonly property var lastVals: captureController.lastValues[ruleName] || []
+                        // Bu kuralin dataref oneki (bos = injection yapilamaz)
+                        readonly property string injectPrefix: root.ruleSource ? root.ruleSource.injectPrefixByRule(ruleName) : ""
+
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1   // butun kartlar esit genislikte
+                        Layout.alignment: Qt.AlignTop
+                        implicitHeight: trackLayout.implicitHeight + 16
+                        color: "#1e1e2e"
+                        radius: 8
+                        border.color: "#a6e3a1"
+                        border.width: 1
+
+                        ColumnLayout
+                        {
+                            id: trackLayout
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 2
+
+                            RowLayout
+                            {
+                                Layout.fillWidth: true
+                                Layout.bottomMargin: 4
+                                Label
+                                {
+                                    Layout.fillWidth: true
+                                    text: trackCard.ruleName
+                                    color: "#cdd6f4"
+                                    font.bold: true
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                                PanelCloseButton
+                                {
+                                    ToolTip.text: qsTr("Stop tracking this rule")
+                                    onClicked: root.untrackRequested(trackCard.ruleName)
+                                }
+                            }
+
+                            Label
+                            {
+                                visible: trackCard.rows.length === 0
+                                text: qsTr("Rule not found or has no variables.")
+                                color: "#6c7086"
+                                font.pixelSize: 11
+                            }
+
+                            Repeater
+                            {
+                                model: trackCard.rows
+
+                                Rectangle
+                                {
+                                    id: varRow
+                                    readonly property bool isHeader: modelData.kind === "header"
+                                    readonly property bool inStruct: !isHeader && modelData.groupId > 0
+                                    readonly property bool isBool: modelData.type === "bool"
+                                    readonly property int valueIndex: isHeader ? -1 : modelData.valueIndex
+                                    readonly property string key: trackCard.injectPrefix + "|" + valueIndex
+                                    readonly property bool hasValue: !isHeader && valueIndex < trackCard.lastVals.length
+                                    readonly property string liveText: hasValue ? trackCard.lastVals[valueIndex] : ""
+                                    readonly property var ch: (!isHeader && trackCard.injectPrefix !== "") ? injection.channels[varRow.key] : undefined
+                                    readonly property bool isInjected: ch !== undefined && ch.enabled === true
+                                    readonly property string injectedText: !isInjected ? ""
+                                                                           : (isBool ? (ch.value !== 0 ? "true" : "false") : Number(ch.value).toFixed(3))
+                                    // Canli deger zorlanan degerden farkliysa gercek degerdir (gelen veri, RX).
+                                    // Aynisiysa kabloya zorlanan deger cikiyordur (giden veri, TX): donmus degeri goster.
+                                    readonly property bool liveIsReal: isInjected && hasValue
+                                                                       && Math.abs(root.numberOf(liveText) - ch.value) > 1.0e-4 * Math.max(1, Math.abs(ch.value))
+                                    readonly property string realText: !isInjected ? ""
+                                                                       : (liveIsReal ? liveText : (root.frozenValues[varRow.key] || "—"))
+                                    property bool editing: false
+
+                                    function displayText(pText)
+                                    {
+                                        if (varRow.isBool && (pText === "true" || pText === "false"))
+                                        {
+                                            return (pText === "true" ? "● " : "○ ") + pText;
+                                        }
+                                        return pText;
+                                    }
+
+                                    function canInject()
+                                    {
+                                        if (trackCard.injectPrefix === "")
+                                        {
+                                            root.notifyRequested(qsTr("No dataref prefix is set for rule '%1' (developer mode).").arg(trackCard.ruleName), true);
+                                            return false;
+                                        }
+                                        if (!injection.connected)
+                                        {
+                                            root.notifyRequested(qsTr("Injection is not connected (Settings > Injection)."), true);
+                                            return false;
+                                        }
+                                        return true;
+                                    }
+
+                                    function toggleBool()
+                                    {
+                                        if (!varRow.canInject())
+                                        {
+                                            return;
+                                        }
+                                        let tCurrent = varRow.isInjected ? (varRow.ch.value !== 0) : (varRow.liveText === "true");
+                                        if (!varRow.isInjected)
+                                        {
+                                            root.rememberFrozen(varRow.key, varRow.hasValue ? varRow.liveText : "—");
+                                        }
+                                        injection.setOverride(trackCard.injectPrefix, varRow.valueIndex, tCurrent ? 0 : 1, true);
+                                    }
+
+                                    function startEdit()
+                                    {
+                                        if (varRow.isBool)
+                                        {
+                                            varRow.toggleBool();
+                                            return;
+                                        }
+                                        if (!varRow.canInject())
+                                        {
+                                            return;
+                                        }
+                                        valueEdit.text = varRow.isInjected ? varRow.injectedText : varRow.liveText;
+                                        varRow.editing = true;
+                                        valueEdit.forceActiveFocus();
+                                        valueEdit.selectAll();
+                                    }
+                                    function commitEdit()
+                                    {
+                                        let tValue = parseFloat(valueEdit.text);
+                                        if (isNaN(tValue))
+                                        {
+                                            root.notifyRequested(qsTr("'%1' is not a number.").arg(valueEdit.text), true);
+                                            return;
+                                        }
+                                        // Ilk kez zorlaniyorsa injection oncesi son degeri sakla
+                                        if (!varRow.isInjected)
+                                        {
+                                            root.rememberFrozen(varRow.key, varRow.hasValue ? varRow.liveText : "—");
+                                        }
+                                        injection.setOverride(trackCard.injectPrefix, varRow.valueIndex, tValue, true);
+                                        varRow.editing = false;
+                                    }
+                                    function release()
+                                    {
+                                        injection.setOverride(trackCard.injectPrefix, varRow.valueIndex, varRow.ch ? varRow.ch.value : 0, false);
+                                        root.forgetFrozen(varRow.key);
+                                    }
+
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: isHeader ? 6 : 0
+                                    implicitHeight: isHeader ? 20 : 26
+                                    radius: 4
+                                    color: isHeader ? "transparent"
+                                                    : (varRow.isInjected ? "#2e1b24" : (valueIndex % 2 === 0 ? "#181825" : "transparent"))
+
+                                    RowLayout
+                                    {
+                                        visible: varRow.isHeader
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 4
+                                        spacing: 8
+                                        Label
+                                        {
+                                            text: varRow.isHeader ? modelData.name : ""
+                                            color: "#b4befe"
+                                            font.bold: true
+                                            font.pixelSize: 10
+                                        }
+                                        Rectangle
+                                        {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 1
+                                            color: "#45475a"
+                                        }
+                                    }
+
+                                    // Zorlanan satirin solundaki kirmizi serit
+                                    Rectangle
+                                    {
+                                        visible: varRow.isInjected
+                                        width: 3
+                                        height: parent.height
+                                        radius: 2
+                                        color: "#f38ba8"
+                                    }
+
+                                    RowLayout
+                                    {
+                                        visible: !varRow.isHeader
+                                        anchors.fill: parent
+                                        anchors.leftMargin: varRow.inStruct ? 18 : 8
+                                        anchors.rightMargin: 6
+                                        spacing: 8
+
+                                        Label
+                                        {
+                                            Layout.fillWidth: true
+                                            text: varRow.isHeader ? "" : modelData.name
+                                            color: varRow.isInjected ? "#f5c2d0" : "#bac2de"
+                                            font.pixelSize: 11
+                                            font.bold: varRow.isInjected
+                                            elide: Text.ElideRight
+                                        }
+
+                                        // Zorlanirken: gercek (ya da injection oncesi son) deger, soluk gri
+                                        Label
+                                        {
+                                            visible: varRow.isInjected && !varRow.editing
+                                            text: varRow.displayText(varRow.realText)
+                                            color: "#6c7086"
+                                            font.family: "Consolas"
+                                            font.pixelSize: 11
+                                            HoverHandler { id: realHover }
+                                            ToolTip.visible: realHover.hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: varRow.liveIsReal ? qsTr("Real value (not used while injected)")
+                                                                            : qsTr("Last value before the injection")
+                                        }
+
+                                        // Deger: normalde yesil, zorlanirken kirmizi kalin. Cift tiklayinca duzenlenir.
+                                        Label
+                                        {
+                                            id: valueLabel
+                                            visible: !varRow.editing
+                                            text: varRow.displayText(varRow.isInjected ? varRow.injectedText : (varRow.hasValue ? varRow.liveText : "—"))
+                                            color: varRow.isInjected ? (varRow.ch.sync === 3 ? "#fab387" : "#f38ba8")
+                                                                     : (varRow.hasValue ? "#a6e3a1" : "#45475a")
+                                            font.family: "Consolas"
+                                            font.pixelSize: 12
+                                            font.bold: true
+
+                                            MouseArea
+                                            {
+                                                id: valueMouse
+                                                anchors.fill: parent
+                                                anchors.margins: -4
+                                                hoverEnabled: true
+                                                cursorShape: varRow.isBool ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                                onDoubleClicked: varRow.startEdit()
+                                            }
+                                            ToolTip.visible: valueMouse.containsMouse
+                                            ToolTip.delay: 600
+                                            ToolTip.text: !varRow.isInjected ? (varRow.isBool ? qsTr("Double-click to inject the opposite value")
+                                                                                              : qsTr("Double-click to inject a value"))
+                                                          : (varRow.ch.sync === 3 ? qsTr("Injected, but not confirmed by the target yet")
+                                                                                   : (varRow.isBool ? qsTr("Injected. Double-click to flip, ✕ to release")
+                                                                                                    : qsTr("Injected. Double-click to change, ✕ to release")))
+                                        }
+
+                                        // Duzenleme kutusu: Enter zorlar, Esc ya da odak kaybi iptal eder
+                                        TextField
+                                        {
+                                            id: valueEdit
+                                            visible: varRow.editing
+                                            Layout.preferredWidth: 80
+                                            Layout.preferredHeight: 22
+                                            horizontalAlignment: TextInput.AlignRight
+                                            font.family: "Consolas"
+                                            font.pixelSize: 11
+                                            color: "#cdd6f4"
+                                            padding: 2
+                                            validator: DoubleValidator { locale: "C" }
+                                            background: Rectangle { color: "#11111b"; radius: 3; border.color: "#f38ba8" }
+                                            onAccepted: varRow.commitEdit()
+                                            Keys.onEscapePressed: varRow.editing = false
+                                            onActiveFocusChanged:
+                                            {
+                                                if (!activeFocus)
+                                                {
+                                                    varRow.editing = false;
+                                                }
+                                            }
+                                        }
+
+                                        // Injection'i birak
+                                        Button
+                                        {
+                                            id: releaseBtn
+                                            visible: varRow.isInjected && !varRow.editing
+                                            Layout.preferredWidth: 18
+                                            Layout.preferredHeight: 18
+                                            onClicked: varRow.release()
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: qsTr("Stop injecting")
+                                            contentItem: Text
+                                            {
+                                                text: "✕"
+                                                color: releaseBtn.hovered ? "#11111b" : "#f38ba8"
+                                                font.bold: true
+                                                font.pixelSize: 10
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                            background: Rectangle
+                                            {
+                                                radius: 3
+                                                color: releaseBtn.hovered ? "#f38ba8" : "transparent"
+                                                border.color: "#f38ba8"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+================================================================================
+== qml/components/PacketInspectorPanel.qml  (446 satir)
+================================================================================
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Rectangle {
+    id: root
+    color: "#181825"
+    border.color: "#313244"
+    border.width: 1
+
+    property var packetData: null
+    // Kullanici modunda Reprocess butonu gizlenir (Main.qml'den gelir)
+    property bool developerMode: false
+
+    // Secili paketin o anki kurallarla yeniden islenmesi istegi (Main.qml karsilar)
+    signal reprocessRequested(int rawId)
+    // Panel basligindaki ✕
+    signal closeRequested()
+
+    // HTML icin ozel karakterleri kacir (ASCII sutununda <, >, & gelebilir)
+    function escapeHtml(ch)
+    {
+        if (ch === "<") return "&lt;"
+        if (ch === ">") return "&gt;"
+        if (ch === "&") return "&amp;"
+        return ch
+    }
+
+    // Bayt dizisini 16'sarli, 8+8 gruplu, renkli hex dump'a cevirir (rich text / HTML).
+    // Bosluklar &nbsp; olarak yazilir ki Qt art arda bosluklari tek bosluga indirgemesin.
+    function generateHexDump(bytes)
+    {
+        const NB = "&nbsp;"
+        const DIM = "#585b70"      // sifir bayt ve yazdirilamayan karakterler
+        const BRIGHT = "#cdd6f4"   // sifir olmayan bayt
+        const ASCII = "#89b4fa"    // yazdirilabilir karakter
+        const LABEL = "#6c7086"    // offset ve basliklar
+        const PER_ROW = 16
+
+        if (!bytes || bytes.length === 0)
+        {
+            return "<span style='color:" + LABEL + "'>No payload data available.</span>"
+        }
+
+        // Ust baslik: ofs  00 01 ... 07  08 ... 0f  ASCII
+        let html = "<span style='color:#cba6f7'>ofs" + NB + NB + NB
+        for (let c = 0; c < PER_ROW; ++c)
+        {
+            html += c.toString(16).padStart(2, "0")
+            html += (c === 7) ? NB + NB : NB
+        }
+        html += NB + "ASCII</span><br>"
+
+        for (let i = 0; i < bytes.length; i += PER_ROW)
+        {
+            // Satir basi offset
+            html += "<span style='color:" + LABEL + "'>" + i.toString(16).padStart(4, "0") + NB + NB + "</span>"
+
+            let asciiPart = ""
+            for (let j = 0; j < PER_ROW; ++j)
+            {
+                if (i + j < bytes.length)
+                {
+                    const b = bytes[i + j] & 0xff
+                    const color = (b === 0) ? DIM : BRIGHT
+                    html += "<span style='color:" + color + "'>" + b.toString(16).padStart(2, "0") + "</span>"
+
+                    if (b >= 32 && b <= 126)
+                    {
+                        const ch = (b === 32) ? NB : escapeHtml(String.fromCharCode(b))
+                        asciiPart += "<span style='color:" + ASCII + "'>" + ch + "</span>"
+                    }
+                    else
+                    {
+                        asciiPart += "<span style='color:" + DIM + "'>.</span>"
+                    }
+                }
+                else
+                {
+                    // Son satir eksikse bosluk doldur, ASCII sutunu hizali kalsin
+                    html += NB + NB
+                }
+                // 8. bayttan sonra ekstra bosluk (gruplama)
+                html += (j === 7) ? NB + NB : NB
+            }
+            html += NB + asciiPart + "<br>"
+        }
+        return html
+    }
+
+    ColumnLayout
+    {
+        anchors.fill: parent
+        anchors.margins: 12
+        spacing: 10
+
+        RowLayout
+        {
+            Layout.fillWidth: true
+            spacing: 10
+            Label
+            {
+                text: qsTr("Package Details / Inspector")
+                color: "#cdd6f4"
+                font.bold: true
+                font.pixelSize: 15
+            }
+
+            // Secili paketi GUNCEL kurallarla yeniden isle (ice aktarilanlar dahil)
+            Button
+            {
+                id: reprocessBtn
+                visible: root.developerMode
+                Layout.preferredHeight: 26
+                enabled: root.packetData !== null && root.packetData !== undefined
+                property bool flash: reprocessBtn.down || reprocessFlash.running
+                Timer { id: reprocessFlash; interval: 250 }
+                onClicked:
+                {
+                    reprocessFlash.restart();
+                    root.reprocessRequested(root.packetData.rawId);
+                }
+                ToolTip.visible: hovered
+                ToolTip.delay: 400
+                ToolTip.text: qsTr("Run this packet again through the current rules")
+
+                contentItem: Text
+                {
+                    text: qsTr("↻ Reprocess Packet")
+                    color: reprocessBtn.flash ? "#11111b" : (reprocessBtn.enabled ? "#cba6f7" : "#585b70")
+                    font.bold: true
+                    font.pixelSize: 11
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    leftPadding: 8
+                    rightPadding: 8
+                }
+                background: Rectangle
+                {
+                    radius: 5
+                    color: reprocessBtn.flash ? "#cba6f7" : (reprocessBtn.hovered ? "#313244" : "#11111b")
+                    border.color: reprocessBtn.enabled ? "#cba6f7" : "#45475a"
+                    Behavior on color { ColorAnimation { duration: 120 } }
+                }
+            }
+
+            Item
+            {
+                Layout.fillWidth: true
+            }
+
+            // Paketin hangi kuralla islendigi ve kaynagi
+            Label
+            {
+                visible: root.packetData !== null && root.packetData !== undefined && root.packetData.ruleName !== undefined
+                text: root.packetData ? qsTr("Rule: %1 · %2").arg(root.packetData.ruleName || "-")
+                                          .arg(root.packetData.isLittleEndian === false ? "Big Endian" : "Little Endian") : ""
+                color: "#a6adc8"
+                font.pixelSize: 11
+            }
+            Rectangle
+            {
+                visible: root.packetData ? root.packetData.isImported === true : false
+                implicitWidth: importedLabel.implicitWidth + 12
+                implicitHeight: 18
+                radius: 9
+                color: "#2e2440"
+                border.color: "#cba6f7"
+                Label { id: importedLabel; anchors.centerIn: parent; text: qsTr("Imported"); color: "#cba6f7"; font.pixelSize: 10; font.bold: true }
+            }
+            Rectangle
+            {
+                visible: root.packetData ? root.packetData.isReprocessed === true : false
+                implicitWidth: reprocLabel.implicitWidth + 12
+                implicitHeight: 18
+                radius: 9
+                color: "#1b2a3a"
+                border.color: "#89b4fa"
+                Label { id: reprocLabel; anchors.centerIn: parent; text: qsTr("Reprocessed"); color: "#89b4fa"; font.pixelSize: 10; font.bold: true }
+            }
+            Label
+            {
+                text: root.packetData ? qsTr("Selected: Packet #%1 (%2 Bytes)").arg(root.packetData.idx).arg(root.packetData.length) : qsTr("No packet selected")
+                color: "#89b4fa"
+                font.pixelSize: 12
+            }
+            PanelCloseButton
+            {
+                onClicked: root.closeRequested()
+            }
+        }
+
+        // parsed varsed&asci
+        RowLayout
+        {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 12
+
+            // Sol Kısım: Parsed Vars
+            Rectangle
+            {
+                // Iki panel de fillWidth; genislik preferredWidth oraninda (45 / 55) paylasilir
+                Layout.fillWidth: true
+                Layout.preferredWidth: 45
+                Layout.fillHeight: true
+                color: "#1e1e2e"
+                radius: 6
+                border.color: "#313244"
+                border.width: 1
+
+                ColumnLayout
+                {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 8
+
+                    Label
+                    {
+                        text: qsTr("Parsed Vars:")
+                        color: "#cba6f7"
+                        font.bold: true
+                        font.pixelSize: 13
+                    }
+
+                    // Len mismatch
+                    Rectangle
+                    {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 38
+                        radius: 4
+                        color: "#3e2029"
+                        border.color: "#f38ba8"
+                        visible: root.packetData && root.packetData.stateText !== "OK"
+
+                        RowLayout
+                        {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 6
+                            Label
+                            {
+                                text: "⚠️"; font.pixelSize: 14
+                            }
+                            Label
+                            {
+                                text:
+                                {
+                                    if (!root.packetData)
+                                    {
+                                        return ""
+                                    }
+                                    if (root.packetData.stateText === "Corrupted")
+                                    {
+                                        return qsTr("Checksum Error! Packet corrupted (Hardware offload?).")
+                                    }
+                                    else
+                                    {
+                                        return qsTr("Length mismatch! Expected %1B, received %2B.")
+                                            .arg(root.packetData.expectedLength)
+                                            .arg(root.packetData.length)
+                                    }
+                                }
+                                color: "#f38ba8"
+                                font.bold: true
+                                font.pixelSize: 11
+                            }
+                        }
+                    }
+
+                    // Var list
+                    ScrollView
+                    {
+                        id: parsedScroll
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        contentWidth: availableWidth
+
+                        ColumnLayout
+                        {
+                            width: parsedScroll.availableWidth
+                            spacing: 6
+
+                            Repeater
+                            {
+                                model: (root.packetData && root.packetData.parsedFields) ? root.packetData.parsedFields : 0
+
+                                ColumnLayout
+                                {
+                                    id: fieldItem
+                                    readonly property string group: modelData.group || ""
+                                    readonly property bool groupStarts: group !== ""
+                                                                        && (index === 0 || (root.packetData.parsedFields[index - 1].group || "") !== group)
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    RowLayout
+                                    {
+                                        visible: fieldItem.groupStarts
+                                        Layout.fillWidth: true
+                                        Layout.topMargin: index === 0 ? 0 : 4
+                                        spacing: 8
+                                        Label
+                                        {
+                                            text: fieldItem.group
+                                            color: "#b4befe"
+                                            font.bold: true
+                                            font.pixelSize: 11
+                                        }
+                                        Rectangle
+                                        {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 1
+                                            color: "#45475a"
+                                        }
+                                    }
+
+                                    Rectangle
+                                    {
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: fieldItem.group !== "" ? 12 : 0
+                                        Layout.preferredHeight: 28
+                                        color: "#181825"
+                                        radius: 4
+
+                                        RowLayout
+                                        {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 8
+                                            anchors.rightMargin: 8
+
+                                            Label
+                                            {
+                                                text: modelData.name + ":"
+                                                color: "#a6adc8"
+                                                font.pixelSize: 12
+                                                Layout.preferredWidth: 100
+                                            }
+                                            Label
+                                            {
+                                                text: modelData.value
+                                                color: "#a6e3a1"
+                                                font.bold: true
+                                                font.pixelSize: 12
+                                                Layout.fillWidth: true
+                                            }
+                                            Label
+                                            {
+                                                text: modelData.type
+                                                color: "#6c7086"
+                                                font.pixelSize: 10
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Item
+                            {
+                                width: parent.width
+                                height: 60
+                                Layout.fillHeight: true
+                                visible: !root.packetData || !root.packetData.parsedFields || root.packetData.parsedFields.length === 0
+
+                                Label
+                                {
+                                    anchors.centerIn: parent
+                                    text:
+                                    {
+                                        if (!root.packetData)
+                                        {
+                                            return qsTr("No packet selected.");
+                                        }
+                                        if (root.packetData.isFixedLength === false)
+                                        {
+                                            return qsTr("Please enable 'Fixed Byte Size' in the rule to parse schema.");
+                                        }
+                                        if (root.packetData.isMismatch)
+                                        {
+                                            return qsTr("Schema parsing disabled due to length mismatch.");
+                                        }
+                                        return qsTr("No parsed variables available.");
+                                    }
+                                    color: (root.packetData && root.packetData.isFixedLength === false) ? "#f9e2af" : "#6c7086"
+                                    font.bold: root.packetData && root.packetData.isFixedLength === false
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ASCI Right
+            Rectangle
+            {
+                Layout.fillWidth: true
+                Layout.preferredWidth: 55
+                Layout.fillHeight: true
+                color: "#11111b"
+                radius: 6
+                border.color: "#313244"
+                border.width: 1
+
+                ColumnLayout
+                {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 6
+
+                    Label
+                    {
+                        text: qsTr("ASCII / Hex Dump:")
+                        color: "#89b4fa"
+                        font.bold: true
+                        font.pixelSize: 13
+                    }
+
+                    ScrollView
+                    {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+
+                        TextEdit
+                        {
+                            readOnly: true
+                            selectByMouse: true
+                            textFormat: TextEdit.RichText
+                            wrapMode: TextEdit.NoWrap
+                            padding: 4
+                            color: "#cdd6f4"
+                            // Tek bir font adi olmali; liste verirsek Qt orantili fonta duser ve hizalama bozulur
+                            font.family: Qt.platform.os === "windows" ? "Consolas" : "monospace"
+                            font.pixelSize: 13
+                            text: root.packetData
+                                  ? root.generateHexDump(root.packetData.rawBytes)
+                                  : "<span style='color:#6c7086'>Select a packet to view raw dump.</span>"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+================================================================================
+== qml/components/HelpDialog.qml  (473 satir)
+================================================================================
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Window
+
+// Help menusundeki konular: solda basliklar, sagda aciklama ve ekran goruntuleri.
+// Her konu "blocks" listesinden olusur:
+//   { text: "..." }                    -> paragraf
+//   { img: "x.png", caption: "..." }   -> Assets/help/x.png (dosya yoksa hic gorunmez)
+//   { queries: true }                  -> filtre sorgu listesi (captureController.filterHelp())
+// devOnly: true olan konular sadece developer modunda listelenir.
+StyledDialog
+{
+    id: root
+    width: Math.min(900, parent ? parent.width - 80 : 900)
+    height: Math.min(620, parent ? parent.height - 80 : 620)
+    title: qsTr("Help")
+
+    // Main.qml'den gelir
+    property bool developerMode: false
+    property string currentKey: "start"
+
+    // Ekran goruntulerinin klasoru (CMake RESOURCES'a eklenmeli)
+    readonly property string kImageDir: "../../Assets/help/"
+    // Resimler cekildikleri boyutta (1 resim pikseli = 1 ekran pikseli) gosterilir.
+    // Windows olcekleme %125 / %150 ise resim o oranda kucuk cizilir, buyutulup bulaniklasmaz.
+    readonly property real kPixelRatio: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1
+    // Aciklamadaki resmin en fazla yuksekligi (daha buyukse orantili kucultulur)
+    readonly property int kMaxImageHeight: 420
+
+    readonly property var contributors: [
+        { name: "Name Surname", role: "Role" }
+    ]
+
+    function openTopic(pKey)
+    {
+        root.currentKey = pKey;
+        root.open();
+    }
+
+    readonly property var topics: [
+        {
+            key: "start",
+            title: qsTr("Getting Started"),
+            blocks: [
+                { text: qsTr("1. Choose the network card in Settings > Network Interface. The current speed of every card is shown on its right. For traffic on the same computer use the loopback adapter. The selected card is remembered.") },
+                { img: "start_network.png", caption: qsTr("Settings > Network Interface") },
+                { text: qsTr("2. Press ▶ on the right side of the menu bar (or F5) to start capturing. While capturing the button turns into ■, press it again to stop. Next to it you see the selected card, its speed and the injection status.") },
+                { img: "start_capture.png", caption: qsTr("Capture button and status on the menu bar") },
+                { text: qsTr("3. In Active Rules press \"Open in Tracker\" on the rules you want to watch. Their variables appear in the Variable Manager and update live.") },
+                { img: "start_open_tracker.png", caption: qsTr("\"Open in Tracker\" on a rule card") },
+                { text: qsTr("4. File > Clear > Clear Flow (Ctrl+L) empties the packet list.") }
+            ]
+        },
+        {
+            key: "rules",
+            title: qsTr("Active Rules"),
+            blocks: [
+                { text: qsTr("A rule describes which packets to catch (source / destination IP and port, protocol) and how to read their payload (a list of typed variables).\n\n"
+                             + "Active Rules lists only the rules that are switched on. \"Open in Tracker\" adds the rule to the Variable Manager, pressing it again (\"✓ In Tracker\") removes it. \"Details\" shows where the rule listens.") },
+                { img: "rules_card.png", caption: qsTr("A rule card with its details open") },
+                { text: qsTr("Rules are created and edited in developer mode (Rule Manager). Every rule has an Injection Prefix: the dataref prefix that is used when a value of this rule is injected (<prefix>_value[i] and <prefix>_enabled[i]).") },
+                { img: "rules_prefix.png", caption: qsTr("Injection Prefix field on a rule (developer mode)") },
+                { text: qsTr("Payload Scheme lists the variables in the order they come in the packet. Types: int8 / uint8 to int32 / uint32, float, double, bool (1 byte, 0 = false) and reserved. Reserved skips unused bytes: type its size by hand, it is not shown in the Variable Manager. Hover over a size to see where the variable is in the payload.") },
+                { text: qsTr("Structs group variables under a name. They add no bytes to the packet, the variables still come one after another. '+ Add Struct' > New Struct adds an empty struct; add variables to it with its '+ Variable' button. 💾 saves the struct so it can be picked from '+ Add Struct' in other rules. A saved struct is copied into the rule: changing it later does not change the rules that use it. To change a saved struct, edit it in a rule and save it again with the same name. Saved structs are deleted from '+ Add Struct' > Manage Saved Structs.") },
+                { img: "rules_struct.png", caption: qsTr("A struct in the Payload Scheme (developer mode)") },
+                { text: qsTr("Rules are saved automatically. File > Save Location shows where the rules file is. From there you can open its folder, move the rules to another file, open another rules file or go back to the default location.") },
+                { img: "rules_save_location.png", caption: qsTr("File > Save Location") }
+            ]
+        },
+        {
+            key: "vars",
+            title: qsTr("Variable Manager & Injection"),
+            blocks: [
+                { text: qsTr("Each tracked rule is shown as a card with its variables and their latest values. Cards are placed side by side when there is room. Window > Variable Manager > Stacked puts them under each other.") },
+                { img: "vars_cards.png", caption: qsTr("Variable Manager cards") },
+                { text: qsTr("Variables of a struct are listed under the struct name. Injection works the same for them. A bool shows ● true or ○ false; double-clicking it injects the opposite value right away.") },
+                { img: "vars_struct.png", caption: qsTr("Struct variables and a bool in the Variable Manager") },
+                { text: qsTr("Injection: double-click a value, type a new one and press Enter. Esc cancels editing.") },
+                { img: "vars_edit.png", caption: qsTr("Typing a new value") },
+                { text: qsTr("The injected value is forced and shown in red. The grey value on its left is the real value. For outgoing data, where the real value can not be seen any more, it is the last value before the injection. Press ✕ on the right of the row to stop the injection, the value goes back to normal.") },
+                { img: "vars_injected.png", caption: qsTr("Injected value (red), real value (grey) and ✕") },
+                { text: qsTr("Injection needs a connection to the simulator and an Injection Prefix on the rule. Settings > Injection (or the Injection label on the menu bar) shows the connection. With Auto connect on, it tries to connect at start and then every 3 seconds. \"Clear All Injections\" releases every injected value. All injections are also released when the application closes.") },
+                { img: "vars_injection_dialog.png", caption: qsTr("Settings > Injection") }
+            ]
+        },
+        {
+            key: "filters",
+            title: qsTr("Traffic Flow & Filters"),
+            blocks: [
+                { text: qsTr("Traffic Flow lists the captured packets. Click a packet to see its parsed variables and hex dump in Package Details.\n\n"
+                             + "Auto-scroll keeps the newest packet in view. Scroll up to pause it, scroll back to the bottom (or press \"↓ Latest\") to continue. Auto-scroll and the visible columns are set in Window > Traffic Flow.") },
+                { img: "flow_table.png", caption: qsTr("Traffic Flow") },
+                { text: qsTr("Type a query in the filter bar and press Enter. Syntax: <column> <operator> <value>. Click the ? in the bar for a clickable list.") },
+                { img: "flow_filter.png", caption: qsTr("Filter bar") },
+                { text: qsTr("Settings > Display Filters shows only mismatched, OK or corrupted packets. Settings > Capture > Checksum Control switches the checksum check on or off.\n\n"
+                             + "File > Save > Save Flow as JSON (Ctrl+S) writes the packets to a file. When Only Visible Packets is ticked, only the packets that pass the current filters are saved. File > Import > Import Flow as JSON (Ctrl+O) loads a saved flow. Imported packets are marked \"Imported\".") },
+                { img: "file_menu.png", caption: qsTr("File > Save") },
+                { text: qsTr("Filter examples:") },
+                { queries: true }
+            ]
+        },
+        {
+            key: "details",
+            title: qsTr("Package Details & Reprocess"),
+            blocks: [
+                { text: qsTr("Package Details shows the packet selected in Traffic Flow: its header information, the parsed variables (name, type, value) and an ASCII / hex dump of the payload. Open it from Window > Package Details.") },
+                { img: "details_panel.png", caption: qsTr("Package Details") },
+                { text: qsTr("Reprocess (developer mode) runs a packet that was already captured through the current rules again. Use it after changing a rule (ports, variable scheme, endianness...) to see how that packet is parsed now, without capturing it again. Imported packets can be reprocessed too.\n\n"
+                             + "1. Change the rule in Rule Manager.\n"
+                             + "2. Select the packet in Traffic Flow.\n"
+                             + "3. Press \"↻ Reprocess Packet\" in the Package Details header.") },
+                { img: "details_reprocess.png", caption: qsTr("Reprocess button and the \"Reprocessed\" mark") },
+                { text: qsTr("The original bytes of the packet are kept, only the way they are read changes. The packet is marked \"Reprocessed\" and its row in Traffic Flow is updated. The row may disappear if it no longer passes the display filters.\n\n"
+                             + "If no active rule matches the packet, it is left unchanged. Packets removed with Clear Flow can not be reprocessed. The checksum result is the one from capture time, it is ignored if Checksum Control is now off.") }
+            ]
+        },
+        {
+            key: "panels",
+            title: qsTr("Panels & Layout"),
+            blocks: [
+                { text: qsTr("Every panel can be closed with its ✕ and reopened from the Window menu. The box on the left of a panel name opens or closes it. Variable Manager and Traffic Flow also have their own options in a submenu. The remaining panels grow to fill the space.") },
+                { img: "panels_window_menu.png", caption: qsTr("Window menu") },
+                { text: qsTr("Panel sizes, open panels and every other setting are saved and restored on the next start. User and developer modes keep their own layouts.\n\n"
+                             + "Window > Reset Layout restores the default layout of the current mode.") }
+            ]
+        },
+        {
+            key: "dev",
+            title: qsTr("Developer Mode"),
+            devOnly: true,
+            blocks: [
+                { text: qsTr("Developer mode shows the Rule Manager, where rules are created and edited, all panels and the Reprocess button. To enter it, click the Settings title 7 times and type the developer PIN (default 0000).") },
+                { img: "dev_pin.png", caption: qsTr("Developer PIN") },
+                { text: qsTr("Settings > Developer Settings has Change Developer PIN and Exit Developer Mode. Clicking Settings 7 times again also goes back to user mode.") },
+                { img: "dev_settings.png", caption: qsTr("Settings > Developer Settings") }
+            ]
+        },
+        {
+            key: "keys",
+            title: qsTr("Keyboard Shortcuts"),
+            mono: true,
+            blocks: [
+                { text: qsTr("F5          Start / stop capture\n"
+                             + "Ctrl+L      Clear flow\n"
+                             + "Ctrl+S      Save flow as JSON\n"
+                             + "Ctrl+O      Import flow from JSON\n"
+                             + "F1          Help\n"
+                             + "Enter       Apply filter / injected value\n"
+                             + "Esc         Clear filter / cancel editing") }
+            ]
+        },
+        {
+            key: "about",
+            title: qsTr("About / Contributors"),
+            blocks: [
+                { text: qsTr("Packet Sniffer - EPST Packet Inspector Tool\n\n"
+                             + "Captures UDP / TCP packets with Npcap, parses their payload with user defined rules, and can inject values through datarefs.") },
+                { heading: qsTr("Contributors") },
+                { people: true }
+            ]
+        }
+    ]
+
+    // Moda gore listelenen konular (Help menusu de bunu kullanir)
+    readonly property var shownTopics: root.topics.filter(pTopic => !pTopic.devOnly || root.developerMode)
+
+    readonly property var currentTopic:
+    {
+        for (let i = 0; i < root.shownTopics.length; ++i)
+        {
+            if (root.shownTopics[i].key === root.currentKey)
+            {
+                return root.shownTopics[i];
+            }
+        }
+        return root.shownTopics[0];
+    }
+
+    // Konu degisince en uste don
+    onCurrentTopicChanged: bodyScroll.ScrollBar.vertical.position = 0
+
+    RowLayout
+    {
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        spacing: 12
+
+        // Basliklar
+        ListView
+        {
+            id: topicList
+            Layout.preferredWidth: 210
+            Layout.fillHeight: true
+            clip: true
+            spacing: 2
+            model: root.shownTopics
+
+            delegate: Rectangle
+            {
+                readonly property bool isCurrent: modelData.key === root.currentTopic.key
+                width: topicList.width
+                height: 32
+                radius: 5
+                color: isCurrent ? "#313244" : (topicMouse.containsMouse ? "#26273a" : "transparent")
+
+                Text
+                {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    verticalAlignment: Text.AlignVCenter
+                    text: modelData.title
+                    color: parent.isCurrent ? "#89b4fa" : "#cdd6f4"
+                    font.pixelSize: 12
+                    font.bold: parent.isCurrent
+                    elide: Text.ElideRight
+                }
+                MouseArea
+                {
+                    id: topicMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.currentKey = modelData.key
+                }
+            }
+        }
+
+        Rectangle
+        {
+            Layout.fillHeight: true
+            implicitWidth: 1
+            color: "#313244"
+        }
+
+        // Aciklama
+        ScrollView
+        {
+            id: bodyScroll
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: availableWidth
+
+            ColumnLayout
+            {
+                width: bodyScroll.availableWidth - 12
+                spacing: 10
+
+                Label
+                {
+                    text: root.currentTopic.title
+                    color: "#cba6f7"
+                    font.bold: true
+                    font.pixelSize: 14
+                }
+
+                Repeater
+                {
+                    model: root.currentTopic.blocks
+
+                    // Blok turune gore paragraf / resim / sorgu listesi
+                    ColumnLayout
+                    {
+                        id: block
+                        readonly property bool isText: modelData.text !== undefined
+                        readonly property bool isImage: modelData.img !== undefined
+                        readonly property bool isQueries: modelData.queries === true
+                        readonly property bool isHeading: modelData.heading !== undefined
+                        readonly property bool isPeople: modelData.people === true
+                        Layout.fillWidth: true
+                        // Bulunamayan resim yer kaplamasin
+                        visible: !block.isImage || shotImage.status === Image.Ready
+                        spacing: 4
+
+                        Text
+                        {
+                            visible: block.isText
+                            Layout.fillWidth: true
+                            text: block.isText ? modelData.text : ""
+                            color: "#bac2de"
+                            font.pixelSize: 12
+                            font.family: root.currentTopic.mono === true ? "Consolas" : ""
+                            wrapMode: Text.WordWrap
+                            lineHeight: 1.15
+                        }
+
+                        // Ekran goruntusu: kucuk gosterilir, tiklayinca buyur
+                        Rectangle
+                        {
+                            visible: block.isImage
+                            Layout.preferredWidth: shotImage.paintedWidth + 2
+                            Layout.preferredHeight: shotImage.paintedHeight + 2
+                            Layout.leftMargin: 8
+                            Layout.topMargin: 2
+                            color: "transparent"
+                            border.color: shotMouse.containsMouse ? "#89b4fa" : "#45475a"
+                            radius: 4
+
+                            Image
+                            {
+                                id: shotImage
+                                x: 1
+                                y: 1
+                                source: block.isImage ? Qt.resolvedUrl(root.kImageDir + modelData.img) : ""
+                                // Gercek boyutunda; sigmazsa (blok genisligi kaydirma alanindan) orantili kuculur
+                                width: Math.min(sourceSize.width / root.kPixelRatio, bodyScroll.availableWidth - 32)
+                                height: Math.min(sourceSize.height / root.kPixelRatio, root.kMaxImageHeight)
+                                fillMode: Image.PreserveAspectFit
+                                horizontalAlignment: Image.AlignLeft
+                                verticalAlignment: Image.AlignTop
+                                // mipmap kapali: kucultmede yaziyi bulaniklastiriyordu
+                                smooth: true
+                            }
+                            MouseArea
+                            {
+                                id: shotMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked:
+                                {
+                                    zoomPopup.source = shotImage.source;
+                                    zoomPopup.caption = modelData.caption || "";
+                                    zoomPopup.open();
+                                }
+                            }
+                            ToolTip.visible: shotMouse.containsMouse
+                            ToolTip.delay: 600
+                            ToolTip.text: qsTr("Click to enlarge")
+                        }
+                        Text
+                        {
+                            visible: block.isImage && (modelData.caption || "") !== ""
+                            Layout.leftMargin: 8
+                            Layout.bottomMargin: 4
+                            text: modelData.caption || ""
+                            color: "#7f849c"
+                            font.pixelSize: 10
+                            font.italic: true
+                        }
+
+                        Label
+                        {
+                            visible: block.isHeading
+                            Layout.topMargin: 10
+                            text: block.isHeading ? modelData.heading : ""
+                            color: "#cba6f7"
+                            font.bold: true
+                            font.pixelSize: 13
+                        }
+
+                        Repeater
+                        {
+                            model: block.isPeople ? root.contributors : []
+
+                            RowLayout
+                            {
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Text
+                                {
+                                    Layout.preferredWidth: 220
+                                    text: modelData.name
+                                    color: "#cdd6f4"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    elide: Text.ElideRight
+                                }
+                                Text
+                                {
+                                    Layout.fillWidth: true
+                                    text: modelData.role
+                                    color: "#a6adc8"
+                                    font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+                        }
+
+                        // Filtre sorgulari (FilterBar'daki listenin aynisi)
+                        Repeater
+                        {
+                            model: block.isQueries ? captureController.filterHelp() : []
+
+                            RowLayout
+                            {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Text
+                                {
+                                    Layout.preferredWidth: 190
+                                    text: modelData.query
+                                    color: "#a6e3a1"
+                                    font.family: "Consolas"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                }
+                                Text
+                                {
+                                    Layout.fillWidth: true
+                                    text: modelData.definition
+                                    color: "#bac2de"
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Buyutulmus ekran goruntusu (tiklayinca ya da Esc ile kapanir)
+    Popup
+    {
+        id: zoomPopup
+        property url source
+        property string caption: ""
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        padding: 10
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        Overlay.modal: Rectangle
+        {
+            color: "#aa000000"
+        }
+        background: Rectangle
+        {
+            color: "#181825"
+            border.color: "#89b4fa"
+            radius: 8
+        }
+
+        contentItem: ColumnLayout
+        {
+            spacing: 6
+            Image
+            {
+                id: zoomImage
+                source: zoomPopup.source
+                // Cekildigi boyutta gosterilir; pencereye sigmazsa kucultulur
+                readonly property real kNaturalWidth: sourceSize.width / root.kPixelRatio
+                readonly property real kNaturalHeight: sourceSize.height / root.kPixelRatio
+                readonly property real kScale: Math.min(1.0,
+                                                       (zoomPopup.parent.width - 80) / Math.max(1, kNaturalWidth),
+                                                       (zoomPopup.parent.height - 120) / Math.max(1, kNaturalHeight))
+                Layout.preferredWidth: kNaturalWidth * kScale
+                Layout.preferredHeight: kNaturalHeight * kScale
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+
+                MouseArea
+                {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: zoomPopup.close()
+                }
+            }
+            Text
+            {
+                visible: zoomPopup.caption !== ""
+                text: zoomPopup.caption
+                color: "#a6adc8"
+                font.pixelSize: 11
+                font.italic: true
+            }
+        }
+    }
+}
+
+
+================================================================================
+== qml/components/AppMenuBar.qml  (557 satir)
+================================================================================
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Ust menu cubugu: File / Settings / Window / Help ve sagda yakalama kontrolleri.
+// Butun ayar ve islemler Main.qml'de; bu dosya sadece gorunum. "app" = Main.qml'deki pencere.
+Rectangle
+{
+    id: root
+    property var app: null
+
+    implicitHeight: 32
+    // Klasik menu cubugu: panellerden (#181825) koyu
+    color: "#0d0d15"
+
+    // Alt cizgi
+    Rectangle
+    {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 1
+        color: "#313244"
+    }
+
+    // Menulerde grup ayirici (satir cizgilerinden biraz daha belirgin). Gizlenince yer kaplamaz.
+    component StyledSeparator: MenuSeparator
+    {
+        // StyledMenuItem bunu gorunce kendi alt cizgisini cekmez
+        readonly property bool isGroupSeparator: true
+        implicitHeight: visible ? 7 : 0
+        height: visible ? implicitHeight : 0
+        topPadding: 3
+        bottomPadding: 3
+        contentItem: Rectangle
+        {
+            implicitHeight: 1
+            color: "#45475a"
+        }
+    }
+
+    // Sagdaki durum bolumlerinin arasindaki dikey cizgi
+    component BarDivider: Rectangle
+    {
+        implicitWidth: 1
+        implicitHeight: 16
+        color: "#313244"
+    }
+
+    // 7. tiklamadan sonra once acik menuyu kapat, sonra PIN penceresini ac / moda don
+    Timer
+    {
+        id: gestureTimer
+        interval: 60
+        onTriggered:
+        {
+            settingsMenu.dismiss();
+            root.app.developerGesture();
+        }
+    }
+
+    RowLayout
+    {
+        anchors.fill: parent
+        anchors.leftMargin: 0
+        anchors.rightMargin: 10
+        spacing: 10
+
+        MenuBar
+        {
+            id: menuBar
+            // Basliklar cubugun tam yuksekligini kaplar: acilan menu tam cubugun altina yapisir
+            Layout.fillHeight: true
+            padding: 0
+            spacing: 0
+
+            background: Rectangle
+            {
+                color: "transparent"
+            }
+
+            delegate: MenuBarItem
+            {
+                id: barItem
+                implicitHeight: root.implicitHeight
+                leftPadding: 12
+                rightPadding: 12
+
+                // Basligin menusu acik mi (acikken baslik ve menu tek parca gorunur)
+                readonly property bool menuOpen: barItem.menu !== null && barItem.menu.visible
+
+                // Acilan menu basligin genisligini bilsin (ust cizgisini o kisimda cizmez)
+                Component.onCompleted:
+                {
+                    if (barItem.menu)
+                    {
+                        barItem.menu.attachWidth = Qt.binding(() => barItem.width);
+                    }
+                }
+
+                // Settings basligina 7 tiklama: developer moduna gecis (PIN ister) / kullanici moduna donus
+                onPressed:
+                {
+                    if (barItem.menu === settingsMenu && root.app.registerSettingsClick())
+                    {
+                        gestureTimer.start();
+                    }
+                }
+
+                contentItem: Text
+                {
+                    text: barItem.text
+                    color: barItem.menuOpen ? "#cdd6f4" : (barItem.hovered ? "#cdd6f4" : "#a6adc8")
+                    font.pixelSize: 12
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+                // Acikken menuyle ayni renk ve cerceve (alt kenar acik), uzerine gelince hafif vurgu
+                background: Item
+                {
+                    implicitWidth: 44
+
+                    Rectangle
+                    {
+                        anchors.fill: parent
+                        visible: barItem.menuOpen
+                        color: "#1e1e2e"
+                        border.color: "#45475a"
+                    }
+                    // Alt kenari kapat: baslik menuye baglansin
+                    Rectangle
+                    {
+                        visible: barItem.menuOpen
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.leftMargin: 1
+                        anchors.rightMargin: 1
+                        height: 1
+                        color: "#1e1e2e"
+                    }
+                    Rectangle
+                    {
+                        anchors.fill: parent
+                        anchors.topMargin: 4
+                        anchors.bottomMargin: 4
+                        radius: 3
+                        visible: !barItem.menuOpen && barItem.hovered
+                        color: "#1e1e2e"
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- File
+            StyledMenu
+            {
+                title: qsTr("File")
+
+                StyledMenu
+                {
+                    title: qsTr("Clear")
+                    StyledMenuItem
+                    {
+                        text: qsTr("Clear Flow")
+                        hint: "Ctrl+L"
+                        onTriggered: root.app.clearFlow()
+                    }
+                }
+                StyledMenu
+                {
+                    title: qsTr("Save")
+                    StyledMenuItem
+                    {
+                        text: qsTr("Only Visible Packets")
+                        checkable: true
+                        checked: root.app.appSettings.exportOnlyVisible
+                        onToggleRequested: root.app.appSettings.exportOnlyVisible = !checked
+                    }
+                    StyledMenuItem
+                    {
+                        text: qsTr("Save Flow as JSON...")
+                        hint: "Ctrl+S"
+                        enabled: captureController.totalCount > 0
+                        onTriggered: root.app.openSaveFlow()
+                    }
+                }
+                StyledMenu
+                {
+                    title: qsTr("Import")
+                    StyledMenuItem
+                    {
+                        text: qsTr("Import Flow as JSON...")
+                        hint: "Ctrl+O"
+                        onTriggered: root.app.openImportFlow()
+                    }
+                }
+                // Kurallarin kaydedildigi dosyanin yeri (RulesFileDialog)
+                StyledMenuItem
+                {
+                    text: qsTr("Save Location...")
+                    onTriggered: root.app.openRulesFileDialog()
+                }
+                StyledMenuItem
+                {
+                    text: qsTr("Exit")
+                    danger: true
+                    onTriggered: root.app.close()
+                }
+            }
+
+            // ---------------------------------------------------------------- Settings
+            StyledMenu
+            {
+                id: settingsMenu
+                title: root.app.developerMode ? qsTr("Settings (Dev)") : qsTr("Settings")
+
+                StyledMenu
+                {
+                    id: networkMenu
+                    title: qsTr("Network Interface")
+                    menuWidth: 460
+
+                    // Adaptorler: secili olan isaretli, sagda anlik hiz
+                    Instantiator
+                    {
+                        model: root.app.adapters
+                        delegate: StyledMenuItem
+                        {
+                            text: modelData.displayName
+                            hint: root.app.rateText(modelData.statKey)
+                            hintColor: root.app.isBusy(modelData.statKey) ? "#a6e3a1" : "#6c7086"
+                            checkable: true
+                            checked: modelData.id === root.app.currentAdapterId
+                            onToggleRequested: root.app.selectAdapter(modelData.id)
+                        }
+                        onObjectAdded: (index, object) => networkMenu.insertItem(index, object)
+                        onObjectRemoved: (index, object) => networkMenu.removeItem(object)
+                    }
+                    StyledSeparator {}
+                    StyledMenuItem
+                    {
+                        text: qsTr("Refresh Adapters")
+                        onTriggered: root.app.refreshAdapters()
+                    }
+                }
+
+                StyledMenu
+                {
+                    title: qsTr("Display Filters")
+
+                    StyledMenuItem
+                    {
+                        text: qsTr("Show Mismatches Only")
+                        checkable: true
+                        checked: root.app.appSettings.showMismatchesOnly
+                        onToggleRequested: root.app.appSettings.showMismatchesOnly = !checked
+                    }
+                    StyledMenuItem
+                    {
+                        text: qsTr("Show OK Only")
+                        checkable: true
+                        checked: root.app.appSettings.showOkOnly
+                        onToggleRequested: root.app.appSettings.showOkOnly = !checked
+                    }
+                    StyledMenuItem
+                    {
+                        text: qsTr("Show Corrupted Only")
+                        checkable: true
+                        checked: root.app.appSettings.showCorruptedOnly
+                        onToggleRequested: root.app.appSettings.showCorruptedOnly = !checked
+                    }
+                }
+
+                StyledMenu
+                {
+                    title: qsTr("Capture")
+
+                    StyledMenuItem
+                    {
+                        text: qsTr("Checksum Control")
+                        checkable: true
+                        checked: root.app.appSettings.checksumEnabled
+                        onToggleRequested: root.app.appSettings.checksumEnabled = !checked
+                    }
+                }
+
+                StyledMenuItem
+                {
+                    text: qsTr("Injection...")
+                    hint: !injection.connected ? qsTr("off") : (injection.linkValid ? qsTr("link OK") : qsTr("no link"))
+                    hintColor: !injection.connected ? "#6c7086" : (injection.linkValid ? "#a6e3a1" : "#f9e2af")
+                    onTriggered: root.app.openInjectionDialog()
+                }
+
+                // Sadece developer modunda
+                StyledSeparator
+                {
+                    visible: root.app.developerMode
+                }
+                StyledMenu
+                {
+                    title: qsTr("Developer Settings")
+                    shown: root.app.developerMode
+
+                    StyledMenuItem
+                    {
+                        text: qsTr("Change Developer PIN...")
+                        onTriggered: root.app.openPinDialog("change")
+                    }
+                    StyledMenuItem
+                    {
+                        text: qsTr("Exit Developer Mode")
+                        onTriggered: root.app.toggleDeveloperMode()
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- Window
+            StyledMenu
+            {
+                title: qsTr("Window")
+
+                StyledMenuItem
+                {
+                    text: root.app.developerMode ? qsTr("Rule Manager") : qsTr("Active Rules")
+                    checkable: true
+                    checked: root.app.showRuleManager
+                    onToggleRequested: root.app.setPanelVisible("showRuleManager", !checked)
+                }
+
+                // Soldaki kutu paneli ac/kapa, yazi alt menuyu acar
+                StyledMenu
+                {
+                    title: qsTr("Variable Manager")
+                    showToggle: true
+                    toggled: root.app.showTracker
+                    onToggleRequested: root.app.setPanelVisible("showTracker", !root.app.showTracker)
+
+                    StyledMenuItem
+                    {
+                        text: qsTr("Side by Side")
+                        hint: qsTr("when there is room")
+                        checkable: true
+                        checked: root.app.appSettings.trackerLayout !== "stacked"
+                        onToggleRequested: root.app.appSettings.trackerLayout = "side"
+                    }
+                    StyledMenuItem
+                    {
+                        text: qsTr("Stacked")
+                        checkable: true
+                        checked: root.app.appSettings.trackerLayout === "stacked"
+                        onToggleRequested: root.app.appSettings.trackerLayout = "stacked"
+                    }
+                }
+
+                StyledMenu
+                {
+                    title: qsTr("Traffic Flow")
+                    showToggle: true
+                    toggled: root.app.showFlow
+                    onToggleRequested: root.app.setPanelVisible("showFlow", !root.app.showFlow)
+
+                    StyledMenuItem
+                    {
+                        text: qsTr("Auto-scroll")
+                        hint: qsTr("follow newest")
+                        checkable: true
+                        checked: root.app.appSettings.autoScroll
+                        onToggleRequested: root.app.appSettings.autoScroll = !checked
+                    }
+                    StyledMenu
+                    {
+                        id: columnsMenu
+                        title: qsTr("Columns")
+
+                        Instantiator
+                        {
+                            // key: appSettings'teki sutun property'sinin adi
+                            model: [
+                                { key: "colShowIndex",    title: "#" },
+                                { key: "colShowTime",     title: qsTr("Time") },
+                                { key: "colShowSrc",      title: qsTr("Src") },
+                                { key: "colShowDest",     title: qsTr("Dest") },
+                                { key: "colShowRule",     title: qsTr("Rule") },
+                                { key: "colShowProtocol", title: qsTr("Protocol") },
+                                { key: "colShowLength",   title: qsTr("Length") },
+                                { key: "colShowState",    title: qsTr("State") }
+                            ]
+
+                            delegate: StyledMenuItem
+                            {
+                                text: modelData.title
+                                checkable: true
+                                checked: root.app.appSettings[modelData.key]
+                                onToggleRequested: root.app.appSettings[modelData.key] = !checked
+                            }
+                            onObjectAdded: (index, object) => columnsMenu.insertItem(index, object)
+                            onObjectRemoved: (index, object) => columnsMenu.removeItem(object)
+                        }
+                    }
+                }
+
+                StyledMenuItem
+                {
+                    text: qsTr("Package Details")
+                    checkable: true
+                    checked: root.app.showInspector
+                    onToggleRequested: root.app.setPanelVisible("showInspector", !checked)
+                }
+
+                StyledSeparator {}
+                StyledMenuItem
+                {
+                    text: qsTr("Reset Layout")
+                    onTriggered: root.app.resetLayout()
+                }
+            }
+
+            // ---------------------------------------------------------------- Help
+            StyledMenu
+            {
+                id: helpMenu
+                title: qsTr("Help")
+
+                Instantiator
+                {
+                    // Konular HelpDialog'dan gelir (About haric, o en altta ayri)
+                    model: root.app.helpTopics.filter(pTopic => pTopic.key !== "about")
+
+                    delegate: StyledMenuItem
+                    {
+                        text: modelData.title
+                        hint: index === 0 ? "F1" : ""
+                        onTriggered: root.app.openHelp(modelData.key)
+                    }
+                    onObjectAdded: (index, object) => helpMenu.insertItem(index, object)
+                    onObjectRemoved: (index, object) => helpMenu.removeItem(object)
+                }
+                StyledSeparator {}
+                StyledMenuItem
+                {
+                    text: qsTr("About / Contributors")
+                    onTriggered: root.app.openHelp("about")
+                }
+            }
+        }
+
+        Item
+        {
+            Layout.fillWidth: true
+        }
+
+        // ---------------------------------------------------------------- Sag taraf: durum + kontroller
+        // Secili adaptor ve anlik hizi (degistirmek icin Settings > Network Interface)
+        Text
+        {
+            Layout.maximumWidth: 260
+            text: "● " + root.app.currentAdapterName
+            color: root.app.isCapturing ? "#a6e3a1" : "#6c7086"
+            font.pixelSize: 11
+            elide: Text.ElideRight
+        }
+        Text
+        {
+            text: root.app.rateText(root.app.currentStatKey)
+            color: root.app.isBusy(root.app.currentStatKey) ? "#a6e3a1" : "#6c7086"
+            font.family: "Consolas"
+            font.pixelSize: 11
+        }
+
+        BarDivider {}
+
+        // Injection durumu: tiklayinca baglanti penceresi acilir
+        Rectangle
+        {
+            id: injPill
+            readonly property bool fresh: injection.dataAge >= 0 && injection.dataAge < 1000
+            readonly property bool injecting: injection.connected && injection.activeCount > 0
+            implicitWidth: injRow.implicitWidth + 14
+            implicitHeight: 22
+            radius: 11
+            color: injecting ? "#3e2029" : (injMouse.containsMouse ? "#26273a" : "transparent")
+            border.color: injecting ? "#f38ba8" : "#313244"
+
+            RowLayout
+            {
+                id: injRow
+                anchors.centerIn: parent
+                spacing: 6
+                Rectangle
+                {
+                    implicitWidth: 8
+                    implicitHeight: 8
+                    radius: 4
+                    color: !injection.connected ? "#45475a"
+                           : (!injPill.fresh ? "#f9e2af" : (injection.linkValid ? "#a6e3a1" : "#f9e2af"))
+                }
+                Text
+                {
+                    text: injPill.injecting ? qsTr("INJ %1").arg(injection.activeCount) : qsTr("Injection")
+                    color: injPill.injecting ? "#f38ba8" : "#a6adc8"
+                    font.pixelSize: 11
+                    font.bold: injPill.injecting
+                }
+            }
+
+            MouseArea
+            {
+                id: injMouse
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.app.openInjectionDialog()
+            }
+            ToolTip.visible: injMouse.containsMouse
+            ToolTip.delay: 500
+            ToolTip.text: !injection.connected ? qsTr("Injection not connected")
+                          : (!injPill.fresh ? qsTr("Connected, no data received")
+                                            : qsTr("Link %1 · %2 active override(s)").arg(injection.linkValid ? "OK" : "down").arg(injection.activeCount))
+        }
+
+        BarDivider {}
+
+        // Yakalama: tek buton. Dururken ▶ (baslat), yakalarken ■ (durdur). F5 ile de olur.
+        Button
+        {
+            id: captureBtn
+            readonly property color accent: root.app.isCapturing ? "#f38ba8" : "#a6e3a1"
+            implicitWidth: 30
+            implicitHeight: 24
+            onClicked: root.app.startStopCapture()
+
+            contentItem: Text
+            {
+                text: root.app.isCapturing ? "■" : "▶"
+                color: captureBtn.down ? "#11111b" : captureBtn.accent
+                font.pixelSize: 12
+                font.bold: true
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle
+            {
+                radius: 4
+                color: captureBtn.down ? captureBtn.accent
+                                       : (root.app.isCapturing ? "#3e2029" : (captureBtn.hovered ? "#313244" : "#1a1b2a"))
+                border.color: captureBtn.accent
+                border.width: 1
+                Behavior on color { ColorAnimation { duration: 120 } }
+            }
+
+            ToolTip.visible: hovered
+            ToolTip.delay: 500
+            ToolTip.text: root.app.isCapturing ? qsTr("Stop capture (F5)") : qsTr("Start capture (F5)")
+        }
+    }
+}
+
+
+================================================================================
+== qml/components/ConfirmDialog.qml  (58 satir)
+================================================================================
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+StyledDialog
+{
+    id: root
+    width: 380
+
+    property string message: ""
+    property string confirmText: qsTr("OK")
+    property var onConfirm: null
+
+    function ask(pTitle, pMessage, pConfirmText, pCallback)
+    {
+        root.title = pTitle;
+        root.message = pMessage;
+        root.confirmText = pConfirmText;
+        root.onConfirm = pCallback;
+        root.open();
+    }
+
+    Label
+    {
+        Layout.fillWidth: true
+        text: root.message
+        color: "#bac2de"
+        font.pixelSize: 12
+        wrapMode: Text.WordWrap
+    }
+
+    RowLayout
+    {
+        Layout.fillWidth: true
+        Layout.topMargin: 6
+        spacing: 8
+
+        DialogButton
+        {
+            text: qsTr("Cancel")
+            onClicked: root.close()
+        }
+        DialogButton
+        {
+            text: root.confirmText
+            accent: "#f9e2af"
+            onClicked:
+            {
+                let tCallback = root.onConfirm;
+                root.close();
+                if (tCallback)
+                {
+                    tCallback();
+                }
+            }
+        }
+    }
+}
+
+
+================================================================================
+== qml/components/StructLibraryDialog.qml  (139 satir)
+================================================================================
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+StyledDialog
+{
+    id: root
+    width: 440
+    title: qsTr("Saved Structs")
+
+    signal notifyRequested(string message, bool isError)
+
+    function structBytes(pFields)
+    {
+        let tTotal = 0;
+        for (let i = 0; i < pFields.length; ++i)
+        {
+            tTotal += pFields[i].byteSize || 0;
+        }
+        return tTotal;
+    }
+
+    ConfirmDialog
+    {
+        id: deleteConfirm
+    }
+
+    Label
+    {
+        Layout.fillWidth: true
+        text: qsTr("Deleting a saved struct does not change the rules that already use it.")
+        color: "#6c7086"
+        font.pixelSize: 11
+        wrapMode: Text.WordWrap
+    }
+
+    Label
+    {
+        visible: ruleManager.structLibrary.length === 0
+        Layout.topMargin: 6
+        text: qsTr("No saved structs yet. Use 💾 on a struct in a rule card to save it.")
+        color: "#6c7086"
+        font.pixelSize: 11
+        wrapMode: Text.WordWrap
+        Layout.fillWidth: true
+    }
+
+    ListView
+    {
+        id: structList
+        Layout.fillWidth: true
+        Layout.preferredHeight: Math.min(contentHeight, 300)
+        clip: true
+        spacing: 4
+        model: ruleManager.structLibrary
+
+        delegate: Rectangle
+        {
+            width: structList.width
+            height: 34
+            radius: 5
+            color: rowHover.hovered ? "#26273a" : "#11111b"
+            border.color: "#313244"
+
+            HoverHandler
+            {
+                id: rowHover
+            }
+
+            RowLayout
+            {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 6
+                spacing: 8
+
+                Label
+                {
+                    Layout.fillWidth: true
+                    text: modelData.structName
+                    color: "#cdd6f4"
+                    font.pixelSize: 12
+                    font.bold: true
+                    elide: Text.ElideRight
+                }
+                Label
+                {
+                    text: qsTr("%1 vars · %2 B").arg((modelData.fields || []).length).arg(root.structBytes(modelData.fields || []))
+                    color: "#6c7086"
+                    font.pixelSize: 10
+                }
+                Button
+                {
+                    id: delBtn
+                    Layout.preferredWidth: 24
+                    Layout.preferredHeight: 24
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: qsTr("Delete saved struct")
+                    contentItem: Text
+                    {
+                        text: "✕"
+                        color: "#f38ba8"
+                        font.bold: true
+                        font.pixelSize: 10
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    background: Rectangle
+                    {
+                        color: delBtn.hovered ? "#313244" : "transparent"
+                        radius: 4
+                        border.color: "#45475a"
+                    }
+                    onClicked:
+                    {
+                        let tName = modelData.structName;
+                        deleteConfirm.ask(qsTr("Delete Struct"),
+                                          qsTr("Delete the saved struct '%1'?").arg(tName),
+                                          qsTr("Delete"),
+                                          function()
+                                          {
+                                              let tOk = ruleManager.deleteStructFromLibrary(tName);
+                                              root.notifyRequested(tOk ? qsTr("Struct '%1' deleted.").arg(tName)
+                                                                       : qsTr("Could not delete struct '%1'.").arg(tName), !tOk);
+                                          });
+                    }
+                }
+            }
+        }
+    }
+
+    DialogButton
+    {
+        Layout.topMargin: 6
+        text: qsTr("Close")
+        onClicked: root.close()
+    }
+}
+
+
