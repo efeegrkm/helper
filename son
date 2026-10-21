@@ -1,64 +1,28 @@
-// HaritaPlugin - Adim 1
-// Amac: X-Plane'in yukledigi en basit plugin.
-//   - X-Plane acilinca Log.txt'ye bir satir yazar
-//   - Plugins menusune "Harita Plugin > Haritayi Ac" ekler
-//   - Menuye tiklayinca X-Plane'in kendi haritasini acar
+cmake_minimum_required(VERSION 3.15)
+project(HaritaPlugin CXX)
 
-#include <cstring>
+# X-Plane SDK klasoru (icinde CHeaders ve Libraries klasorleri olan)
+set(XPSDK "C:/dev/XPSDK303" CACHE PATH "X-Plane SDK klasoru")
 
-#include "XPLMDefs.h"       // temel tipler, PLUGIN_API
-#include "XPLMMenus.h"      // menu ekleme
-#include "XPLMUtilities.h"  // XPLMDebugString, komutlar
+set(CMAKE_CXX_STANDARD 17)
 
-// Menu ve komut icin global degiskenler
-static XPLMMenuID     g_menu = nullptr;
-static XPLMCommandRef g_mapCommand = nullptr;
+# Plugin aslinda bir DLL'dir
+add_library(HaritaPlugin SHARED src/plugin.cpp)
 
-// Menude bir ogeye tiklaninca X-Plane bu fonksiyonu cagirir.
-// itemRef: ogeyi eklerken verdigimiz deger (asagida 1 verdik).
-static void MenuHandler(void* menuRef, void* itemRef) {
-    (void)menuRef;
-    if (itemRef == (void*)1) {
-        // X-Plane'in kendi "haritayi ac/kapa" komutunu calistir
-        XPLMCommandOnce(g_mapCommand);
-        XPLMDebugString("[HaritaPlugin] harita komutu gonderildi\n");
-    }
-}
+# SDK baslik dosyalari
+target_include_directories(HaritaPlugin PRIVATE ${XPSDK}/CHeaders/XPLM)
 
-// 1) X-Plane plugini yuklerken bir kere cagirir.
-//    Plugin kendini tanitir, hazirliklarini yapar.
-//    1 dondururse "yuklendim", 0 dondururse "yuklenemedim" demektir.
-PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
-    std::strcpy(outName, "Harita Plugin");                 // menude gorunen ad
-    std::strcpy(outSig, "ozdev.harita.plugin");            // benzersiz kimlik
-    std::strcpy(outDesc, "X-Plane haritasi AR-GE plugini");
+# Hangi SDK surumunun ozelliklerini kullanacagimiz (XP11 = 300/301)
+# ve platform (IBM = Windows)
+target_compile_definitions(HaritaPlugin PRIVATE
+    XPLM200=1 XPLM210=1 XPLM300=1 XPLM301=1
+    IBM=1 APL=0 LIN=0 _CRT_SECURE_NO_WARNINGS)
 
-    // X-Plane'in hazir harita komutunu ismiyle bul
-    g_mapCommand = XPLMFindCommand("sim/map/show_current");
+# X-Plane'in fonksiyonlarini iceren kutuphane
+target_link_libraries(HaritaPlugin PRIVATE ${XPSDK}/Libraries/Win/XPLM_64.lib)
 
-    // Plugins menusune "Harita Plugin" alt menusu ekle
-    XPLMMenuID pluginsMenu = XPLMFindPluginsMenu();
-    int item = XPLMAppendMenuItem(pluginsMenu, "Harita Plugin", nullptr, 0);
-    g_menu = XPLMCreateMenu("Harita Plugin", pluginsMenu, item, MenuHandler, nullptr);
-    XPLMAppendMenuItem(g_menu, "Haritayi Ac", (void*)1, 0);
-
-    XPLMDebugString("[HaritaPlugin] yuklendi\n");
-    return 1;
-}
-
-// 2) X-Plane kapanirken (veya plugin kaldirilirken) cagirir. Temizlik yeri.
-PLUGIN_API void XPluginStop() {
-    if (g_menu) XPLMDestroyMenu(g_menu);
-    XPLMDebugString("[HaritaPlugin] kapandi\n");
-}
-
-// 3) Plugin etkinlestirilince cagrilir. 1 = etkinlesmeyi kabul et.
-PLUGIN_API int XPluginEnable() { return 1; }
-
-// 4) Plugin devre disi birakilinca cagrilir.
-PLUGIN_API void XPluginDisable() {}
-
-// 5) X-Plane veya baska pluginler mesaj gonderince cagrilir. Simdilik bos.
-PLUGIN_API void XPluginReceiveMessage(XPLMPluginID from, int msg, void* param) {
-    (void)from; (void)msg; (void)param;
-}
+# Cikti dosyasi: build/HaritaPlugin/64/win.xpl
+set_target_properties(HaritaPlugin PROPERTIES
+    PREFIX "" OUTPUT_NAME "win" SUFFIX ".xpl"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/HaritaPlugin/64
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG   ${CMAKE_BINARY_DIR}/HaritaPlugin/64)
