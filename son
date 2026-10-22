@@ -1,15 +1,515 @@
-X-Plane Harita Plugini — Proje Notu
-Amaç
-X-Plane 11 içinde, Kaşif / OSM / dış navdata kullanmadan, sadece X-Plane'in
-kendi verisi + OpenGL ile harita işlerinin ne kadarının yapılabildiğini
-araştırmak (AR-GE). Hedef: haritada görülen pist, navaid, arazi simülatördekiyle
-birebir aynı olsun.
-İstenen yetenekler: pan/zoom, rota çizimi, haritaya tıklayıp nokta ve bölge
-işaretleme, harita etrafında butonlarla yönetim.
-Çalışma şekli (önemli)
-Kullanıcı X-Plane plugin geliştirmeye yeni başlıyor ve kodu ANLAYARAK
-ilerlemek istiyor.
-Her seferinde tek küçük adım: az kod, her satırın ne yaptığı açıklanmış.
-Büyük, hazır kod blokları verme. Bir adım derlenip X-Plane'de test
-edilmeden sonrakine geçme.
-Açıklamalar Türkçe.
+== qml/components/VariableTrackerPanel.qml (513 satir) - kart rozeti yok, yeni eklenen yorumlar cikarildi
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Variable Manager: izlenen kurallarin degiskenlerini canli gosterir ve injection yapar.
+// Deger cift tiklanir, yeni deger yazilip Enter'a basilinca o degisken zorlanir (injected).
+// Zorlanan satir kirmizi gorunur, solunda soluk gri gercek deger, saginda birakmak icin ✕ olur.
+Rectangle
+{
+    id: root
+    color: "#181825"
+    border.color: "#313244"
+    border.width: 1
+
+    property var trackedRules: []
+    property var ruleSource: null
+    // "side": yer varsa kurallar yan yana, "stacked": alt alta
+    property string layoutMode: "side"
+
+    // Injection baslamadan hemen onceki son deger ("prefix|index" -> metin).
+    // Giden (TX) veride zorlanan deger kabloya ciktigi icin gercek deger artik gorulemez,
+    // gri alanda bu donmus deger gosterilir.
+    property var frozenValues: ({})
+
+    readonly property int kCardMinWidth: 240
+    readonly property int kCardSpacing: 12
+    readonly property int columnCount: root.layoutMode === "stacked" ? 1
+                                       : Math.max(1, Math.min(root.trackedRules.length,
+                                                              Math.floor((cardFlick.width + root.kCardSpacing) / (root.kCardMinWidth + root.kCardSpacing))))
+
+    property var cardColumns: []
+
+    function estimatedRows(pRuleName)
+    {
+        let tRows = root.ruleSource ? root.ruleSource.trackerRowsByRule(pRuleName).length : 0;
+        return tRows + 2;
+    }
+
+    function relayoutCards()
+    {
+        let tColumns = [];
+        let tHeights = [];
+        for (let c = 0; c < root.columnCount; ++c)
+        {
+            tColumns.push([]);
+            tHeights.push(0);
+        }
+        for (let i = 0; i < root.trackedRules.length; ++i)
+        {
+            let tShortest = 0;
+            for (let c = 1; c < tHeights.length; ++c)
+            {
+                if (tHeights[c] < tHeights[tShortest])
+                {
+                    tShortest = c;
+                }
+            }
+            tColumns[tShortest].push(root.trackedRules[i]);
+            tHeights[tShortest] += root.estimatedRows(root.trackedRules[i]);
+        }
+        if (JSON.stringify(tColumns) !== JSON.stringify(root.cardColumns))
+        {
+            root.cardColumns = tColumns;
+        }
+    }
+
+    onTrackedRulesChanged: root.relayoutCards()
+    onColumnCountChanged: root.relayoutCards()
+    Component.onCompleted: root.relayoutCards()
+    Connections
+    {
+        target: root.ruleSource
+        function onSchemeRevisionChanged() { root.relayoutCards() }
+    }
+
+    signal closeRequested()
+    signal untrackRequested(string ruleName)
+    // Kullaniciya kisa bildirim (Main.qml'deki toast)
+    signal notifyRequested(string message, bool isError)
+
+    function rememberFrozen(pKey, pText)
+    {
+        let tMap = Object.assign({}, root.frozenValues);   // kopya: yeni nesne atayinca binding'ler guncellenir
+        tMap[pKey] = pText;
+        root.frozenValues = tMap;
+    }
+    function forgetFrozen(pKey)
+    {
+        let tMap = Object.assign({}, root.frozenValues);
+        delete tMap[pKey];
+        root.frozenValues = tMap;
+    }
+
+    function numberOf(pText)
+    {
+        if (pText === "true")
+        {
+            return 1;
+        }
+        if (pText === "false")
+        {
+            return 0;
+        }
+        return parseFloat(pText);
+    }
+
+    ColumnLayout
+    {
+        anchors.fill: parent
+        anchors.margins: 12
+        spacing: 10
+
+        // Baslik
+        RowLayout
+        {
+            Layout.fillWidth: true
+            Label
+            {
+                text: qsTr("Variable Manager")
+                color: "#cdd6f4"
+                font.bold: true
+                font.pixelSize: 15
+            }
+            Item
+            {
+                Layout.fillWidth: true
+            }
+            Rectangle
+            {
+                visible: injection.connected && injection.activeCount > 0
+                implicitWidth: injBadgeLabel.implicitWidth + 14
+                implicitHeight: 22
+                radius: 11
+                color: "#3e2029"
+                border.color: "#f38ba8"
+                Label
+                {
+                    id: injBadgeLabel
+                    anchors.centerIn: parent
+                    text: qsTr("INJECTING: %1").arg(injection.activeCount)
+                    color: "#f38ba8"
+                    font.bold: true
+                    font.pixelSize: 11
+                }
+            }
+            PanelCloseButton
+            {
+                onClicked: root.closeRequested()
+            }
+        }
+
+        Label
+        {
+            Layout.fillWidth: true
+            visible: root.trackedRules.length === 0
+            text: qsTr("Click \"Open in Tracker\" on a rule to track its variables here. Double-click a value to inject a new one.")
+            color: "#6c7086"
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap
+        }
+
+        // Kural kartlari: yer varsa yan yana, yoksa (ya da "Stacked" secildiyse) alt alta
+        Flickable
+        {
+            id: cardFlick
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: width
+            contentHeight: cardRow.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
+
+            ScrollBar.vertical: ScrollBar
+            {
+                visible: cardFlick.contentHeight > cardFlick.height + 1
+                contentItem: Rectangle
+                {
+                    implicitWidth: 5
+                    radius: 3
+                    color: "#45475a"
+                }
+            }
+
+            RowLayout
+            {
+                id: cardRow
+                width: cardFlick.width - (cardFlick.contentHeight > cardFlick.height + 1 ? 10 : 0)
+                spacing: root.kCardSpacing
+
+                Repeater
+                {
+                    model: root.cardColumns
+
+                    ColumnLayout
+                    {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        Layout.alignment: Qt.AlignTop
+                        spacing: root.kCardSpacing
+
+                        Repeater
+                        {
+                            model: modelData
+
+                            Rectangle
+                            {
+                                id: trackCard
+                                readonly property string ruleName: modelData
+                                readonly property var rows: root.ruleSource ? (root.ruleSource.schemeRevision, root.ruleSource.trackerRowsByRule(ruleName)) : []
+                                readonly property var lastVals: captureController.lastValues[ruleName] || []
+                                readonly property string injectPrefix: root.ruleSource ? root.ruleSource.injectPrefixByRule(ruleName) : ""
+
+                                Layout.fillWidth: true
+                                implicitHeight: trackLayout.implicitHeight + 16
+                                color: "#1e1e2e"
+                                radius: 8
+                                border.color: "#a6e3a1"
+                                border.width: 1
+
+                                ColumnLayout
+                                {
+                                    id: trackLayout
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    spacing: 2
+
+                                    RowLayout
+                                    {
+                                        Layout.fillWidth: true
+                                        Layout.bottomMargin: 4
+                                        Label
+                                        {
+                                            Layout.fillWidth: true
+                                            text: trackCard.ruleName
+                                            color: "#cdd6f4"
+                                            font.bold: true
+                                            font.pixelSize: 12
+                                            elide: Text.ElideRight
+                                        }
+                                        PanelCloseButton
+                                        {
+                                            ToolTip.text: qsTr("Stop tracking this rule")
+                                            onClicked: root.untrackRequested(trackCard.ruleName)
+                                        }
+                                    }
+
+                                    Label
+                                    {
+                                        visible: trackCard.rows.length === 0
+                                        text: qsTr("Rule not found or has no variables.")
+                                        color: "#6c7086"
+                                        font.pixelSize: 11
+                                    }
+
+                                    Repeater
+                                    {
+                                        model: trackCard.rows
+
+                                        Rectangle
+                                        {
+                                            id: varRow
+                                            readonly property bool isHeader: modelData.kind === "header"
+                                            readonly property bool inStruct: !isHeader && modelData.groupId > 0
+                                            readonly property bool isBool: modelData.type === "bool"
+                                            readonly property int valueIndex: isHeader ? -1 : modelData.valueIndex
+                                            readonly property string key: trackCard.injectPrefix + "|" + valueIndex
+                                            readonly property bool hasValue: !isHeader && valueIndex < trackCard.lastVals.length
+                                            readonly property string liveText: hasValue ? trackCard.lastVals[valueIndex] : ""
+                                            readonly property var ch: (!isHeader && trackCard.injectPrefix !== "") ? injection.channels[varRow.key] : undefined
+                                            readonly property bool isInjected: ch !== undefined && ch.enabled === true
+                                            readonly property string injectedText: !isInjected ? ""
+                                                                                   : (isBool ? (ch.value !== 0 ? "true" : "false") : Number(ch.value).toFixed(3))
+                                            readonly property bool liveIsReal: isInjected && hasValue
+                                                                               && Math.abs(root.numberOf(liveText) - ch.value) > 1.0e-4 * Math.max(1, Math.abs(ch.value))
+                                            readonly property string realText: !isInjected ? ""
+                                                                               : (liveIsReal ? liveText : (root.frozenValues[varRow.key] || "—"))
+                                            property bool editing: false
+
+                                            function displayText(pText)
+                                            {
+                                                if (varRow.isBool && (pText === "true" || pText === "false"))
+                                                {
+                                                    return (pText === "true" ? "● " : "○ ") + pText;
+                                                }
+                                                return pText;
+                                            }
+
+                                            function canInject()
+                                            {
+                                                if (trackCard.injectPrefix === "")
+                                                {
+                                                    root.notifyRequested(qsTr("No dataref prefix is set for rule '%1' (developer mode).").arg(trackCard.ruleName), true);
+                                                    return false;
+                                                }
+                                                if (!injection.connected)
+                                                {
+                                                    root.notifyRequested(qsTr("Injection is not connected (Settings > Injection)."), true);
+                                                    return false;
+                                                }
+                                                return true;
+                                            }
+
+                                            function toggleBool()
+                                            {
+                                                if (!varRow.canInject())
+                                                {
+                                                    return;
+                                                }
+                                                let tCurrent = varRow.isInjected ? (varRow.ch.value !== 0) : (varRow.liveText === "true");
+                                                if (!varRow.isInjected)
+                                                {
+                                                    root.rememberFrozen(varRow.key, varRow.hasValue ? varRow.liveText : "—");
+                                                }
+                                                injection.setOverride(trackCard.injectPrefix, varRow.valueIndex, tCurrent ? 0 : 1, true);
+                                            }
+
+                                            function startEdit()
+                                            {
+                                                if (varRow.isBool)
+                                                {
+                                                    varRow.toggleBool();
+                                                    return;
+                                                }
+                                                if (!varRow.canInject())
+                                                {
+                                                    return;
+                                                }
+                                                valueEdit.text = varRow.isInjected ? varRow.injectedText : varRow.liveText;
+                                                varRow.editing = true;
+                                                valueEdit.forceActiveFocus();
+                                                valueEdit.selectAll();
+                                            }
+                                            function commitEdit()
+                                            {
+                                                let tValue = parseFloat(valueEdit.text);
+                                                if (isNaN(tValue))
+                                                {
+                                                    root.notifyRequested(qsTr("'%1' is not a number.").arg(valueEdit.text), true);
+                                                    return;
+                                                }
+                                                if (!varRow.isInjected)
+                                                {
+                                                    root.rememberFrozen(varRow.key, varRow.hasValue ? varRow.liveText : "—");
+                                                }
+                                                injection.setOverride(trackCard.injectPrefix, varRow.valueIndex, tValue, true);
+                                                varRow.editing = false;
+                                            }
+                                            function release()
+                                            {
+                                                injection.setOverride(trackCard.injectPrefix, varRow.valueIndex, varRow.ch ? varRow.ch.value : 0, false);
+                                                root.forgetFrozen(varRow.key);
+                                            }
+
+                                            Layout.fillWidth: true
+                                            Layout.topMargin: isHeader ? 6 : 0
+                                            implicitHeight: isHeader ? 20 : 26
+                                            radius: 4
+                                            color: isHeader ? "transparent"
+                                                            : (varRow.isInjected ? "#2e1b24" : (valueIndex % 2 === 0 ? "#181825" : "transparent"))
+
+                                            RowLayout
+                                            {
+                                                visible: varRow.isHeader
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 4
+                                                spacing: 8
+                                                Label
+                                                {
+                                                    text: varRow.isHeader ? modelData.name : ""
+                                                    color: "#b4befe"
+                                                    font.bold: true
+                                                    font.pixelSize: 10
+                                                }
+                                                Rectangle
+                                                {
+                                                    Layout.fillWidth: true
+                                                    implicitHeight: 1
+                                                    color: "#45475a"
+                                                }
+                                            }
+
+                                            Rectangle
+                                            {
+                                                visible: varRow.isInjected
+                                                width: 3
+                                                height: parent.height
+                                                radius: 2
+                                                color: "#f38ba8"
+                                            }
+
+                                            RowLayout
+                                            {
+                                                visible: !varRow.isHeader
+                                                anchors.fill: parent
+                                                anchors.leftMargin: varRow.inStruct ? 18 : 8
+                                                anchors.rightMargin: 6
+                                                spacing: 8
+
+                                                Label
+                                                {
+                                                    Layout.fillWidth: true
+                                                    text: varRow.isHeader ? "" : modelData.name
+                                                    color: varRow.isInjected ? "#f5c2d0" : "#bac2de"
+                                                    font.pixelSize: 11
+                                                    font.bold: varRow.isInjected
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Label
+                                                {
+                                                    visible: varRow.isInjected && !varRow.editing
+                                                    text: varRow.displayText(varRow.realText)
+                                                    color: "#6c7086"
+                                                    font.family: "Consolas"
+                                                    font.pixelSize: 11
+                                                    HoverHandler { id: realHover }
+                                                    ToolTip.visible: realHover.hovered
+                                                    ToolTip.delay: 400
+                                                    ToolTip.text: varRow.liveIsReal ? qsTr("Real value (not used while injected)")
+                                                                                    : qsTr("Last value before the injection")
+                                                }
+
+                                                Label
+                                                {
+                                                    id: valueLabel
+                                                    visible: !varRow.editing
+                                                    text: varRow.displayText(varRow.isInjected ? varRow.injectedText : (varRow.hasValue ? varRow.liveText : "—"))
+                                                    color: varRow.isInjected ? (varRow.ch.sync === 3 ? "#fab387" : "#f38ba8")
+                                                                             : (varRow.hasValue ? "#a6e3a1" : "#45475a")
+                                                    font.family: "Consolas"
+                                                    font.pixelSize: 12
+                                                    font.bold: true
+
+                                                    MouseArea
+                                                    {
+                                                        id: valueMouse
+                                                        anchors.fill: parent
+                                                        anchors.margins: -4
+                                                        hoverEnabled: true
+                                                        cursorShape: varRow.isBool ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                                        onDoubleClicked: varRow.startEdit()
+                                                    }
+                                                    ToolTip.visible: valueMouse.containsMouse
+                                                    ToolTip.delay: 600
+                                                    ToolTip.text: !varRow.isInjected ? (varRow.isBool ? qsTr("Double-click to inject the opposite value")
+                                                                                                      : qsTr("Double-click to inject a value"))
+                                                                  : (varRow.ch.sync === 3 ? qsTr("Injected, but not confirmed by the target yet")
+                                                                                           : (varRow.isBool ? qsTr("Injected. Double-click to flip, ✕ to release")
+                                                                                                            : qsTr("Injected. Double-click to change, ✕ to release")))
+                                                }
+
+                                                TextField
+                                                {
+                                                    id: valueEdit
+                                                    visible: varRow.editing
+                                                    Layout.preferredWidth: 80
+                                                    Layout.preferredHeight: 22
+                                                    horizontalAlignment: TextInput.AlignRight
+                                                    font.family: "Consolas"
+                                                    font.pixelSize: 11
+                                                    color: "#cdd6f4"
+                                                    padding: 2
+                                                    validator: DoubleValidator { locale: "C" }
+                                                    background: Rectangle { color: "#11111b"; radius: 3; border.color: "#f38ba8" }
+                                                    onAccepted: varRow.commitEdit()
+                                                    Keys.onEscapePressed: varRow.editing = false
+                                                    onActiveFocusChanged:
+                                                    {
+                                                        if (!activeFocus)
+                                                        {
+                                                            varRow.editing = false;
+                                                        }
+                                                    }
+                                                }
+
+                                                Button
+                                                {
+                                                    id: releaseBtn
+                                                    visible: varRow.isInjected && !varRow.editing
+                                                    Layout.preferredWidth: 18
+                                                    Layout.preferredHeight: 18
+                                                    onClicked: varRow.release()
+                                                    ToolTip.visible: hovered
+                                                    ToolTip.delay: 400
+                                                    ToolTip.text: qsTr("Stop injecting")
+                                                    contentItem: Text
+                                                    {
+                                                        text: "✕"
+                                                        color: releaseBtn.hovered ? "#11111b" : "#f38ba8"
+                                                        font.bold: true
+                                                        font.pixelSize: 10
+                                                        horizontalAlignment: Text.AlignHCenter
+                                                        verticalAlignment: Text.AlignVCenter
+                                                    }
+                                                    background: Rectangle
+                                                    {
+                                                        radius: 3
+                                                        color: releaseBtn.hovered ? "#f38ba8" : "transparent"
+                                                        border.color: "#f38ba8"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
