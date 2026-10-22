@@ -1,28 +1,15 @@
-cmake_minimum_required(VERSION 3.15)
-project(HaritaPlugin CXX)
-
-# X-Plane SDK klasoru (icinde CHeaders ve Libraries klasorleri olan)
-set(XPSDK "C:/dev/XPSDK303" CACHE PATH "X-Plane SDK klasoru")
-
-set(CMAKE_CXX_STANDARD 17)
-
-# Plugin aslinda bir DLL'dir
-add_library(HaritaPlugin SHARED src/plugin.cpp)
-
-# SDK baslik dosyalari
-target_include_directories(HaritaPlugin PRIVATE ${XPSDK}/CHeaders/XPLM)
-
-# Hangi SDK surumunun ozelliklerini kullanacagimiz (XP11 = 300/301)
-# ve platform (IBM = Windows)
-target_compile_definitions(HaritaPlugin PRIVATE
-    XPLM200=1 XPLM210=1 XPLM300=1 XPLM301=1
-    IBM=1 APL=0 LIN=0 _CRT_SECURE_NO_WARNINGS)
-
-# X-Plane'in fonksiyonlarini iceren kutuphane
-target_link_libraries(HaritaPlugin PRIVATE ${XPSDK}/Libraries/Win/XPLM_64.lib)
-
-# Cikti dosyasi: build/HaritaPlugin/64/win.xpl
-set_target_properties(HaritaPlugin PROPERTIES
-    PREFIX "" OUTPUT_NAME "win" SUFFIX ".xpl"
-    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_BINARY_DIR}/HaritaPlugin/64
-    RUNTIME_OUTPUT_DIRECTORY_DEBUG   ${CMAKE_BINARY_DIR}/HaritaPlugin/64)
+X-Plane Harita Plugini — Proje Notu
+Amaç
+X-Plane 11 içinde, Kaşif / OSM / dış navdata kullanmadan, sadece X-Plane'in
+kendi verisi + OpenGL ile harita işlerinin ne kadarının yapılabildiğini
+araştırmak (AR-GE). Hedef: haritada görülen pist, navaid, arazi simülatördekiyle
+birebir aynı olsun.
+İstenen yetenekler: pan/zoom, rota çizimi, haritaya tıklayıp nokta ve bölge
+işaretleme, harita etrafında butonlarla yönetim.
+Çalışma şekli (önemli)
+Kullanıcı X-Plane plugin geliştirmeye yeni başlıyor ve kodu ANLAYARAK
+ilerlemek istiyor.
+Her seferinde tek küçük adım: az kod, her satırın ne yaptığı açıklanmış.
+Büyük, hazır kod blokları verme. Bir adım derlenip X-Plane'de test
+edilmeden sonrakine geçme.
+Açıklamalar Türkçe.
