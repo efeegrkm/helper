@@ -1,262 +1,456 @@
-; =====================================================================
-;  Prime Sniffer - EPST Packet Inspector Tool : Kurulum Sihirbazi
-;  Inno Setup 6.3+ ile derlenir.
-;  Cikti: bu .iss dosyasinin yanindaki Output klasoru
-; =====================================================================
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
 
-#define AppName       "Prime Sniffer"
-#define AppFullName   "Prime Sniffer - EPST Packet Inspector Tool"
-#define AppVersion    "1.1.0"
-#define AppPublisher  "EPST"
+// Variable Manager: izlenen kurallarin degiskenlerini canli gosterir ve injection yapar.
+// Deger cift tiklanir, yeni deger yazilip Enter'a basilinca o degisken zorlanir (injected).
+// Zorlanan satir kirmizi gorunur, solunda soluk gri gercek deger, saginda birakmak icin ✕ olur.
+Rectangle
+{
+    id: root
+    color: "#181825"
+    border.color: "#313244"
+    border.width: 1
 
-; Npcap: guncel surum icin https://npcap.com/dist/ (en yeni npcap-X.YY.exe)
-#define NpcapVersion  "1.86"
-#define NpcapUrl      "https://npcap.com/dist/npcap-" + NpcapVersion + ".exe"
-#define NpcapPage     "https://npcap.com/#download"
+    property var trackedRules: []
+    property var ruleSource: null
+    property string layoutMode: "side"
 
-[Setup]
-; AppId bir kez belirlendikten sonra DEGISTIRILMEZ
-AppId={{6F1C2B7E-3D4A-4E8B-9A51-0C2E7D9B4F13}
-AppName={#AppName}
-AppVersion={#AppVersion}
-AppVerName={#AppFullName} {#AppVersion}
-AppPublisher={#AppPublisher}
-VersionInfoVersion={#AppVersion}
+    // Injection baslamadan hemen onceki son deger ("prefix|index" -> metin).
+    // Giden (TX) veride zorlanan deger kabloya ciktigi icin gercek deger artik gorulemez,
+    // gri alanda bu donmus deger gosterilir.
+    property var frozenValues: ({})
 
-; windeployqt ile hazirlanan klasor. Asagidaki [Files] yollari bu klasore goredir.
-SourceDir=C:\PrimeSniffer_Dist
-; Setup exe'si .iss dosyasinin yanindaki Output klasorune yazilir
-OutputDir={#SourcePath}Output
-OutputBaseFilename=prime-sniffer_Setup_{#AppVersion}
+    readonly property int kCardMinWidth: 240
+    readonly property int columnCount: root.layoutMode === "stacked" ? 1
+                                       : Math.max(1, Math.min(root.trackedRules.length,
+                                                              Math.floor((cardFlick.width + cardGrid.columnSpacing) / (root.kCardMinWidth + cardGrid.columnSpacing))))
 
-DefaultDirName={autopf}\EPST\Prime Sniffer
-DefaultGroupName=Prime Sniffer
-DisableProgramGroupPage=yes
-DisableWelcomePage=no
-UninstallDisplayIcon={app}\prime-sniffer.exe
-UninstallDisplayName={#AppFullName}
-Compression=lzma2/max
-SolidCompression=yes
-WizardStyle=modern
-ShowLanguageDialog=yes
-CloseApplications=yes
-; Sadece 64 bit Windows
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
-; Program Files ve Npcap icin yonetici yetkisi
-PrivilegesRequired=admin
+    signal closeRequested()
+    signal untrackRequested(string ruleName)
+    signal notifyRequested(string message, bool isError)
 
-[Languages]
-Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
-Name: "english"; MessagesFile: "compiler:Default.isl"
+    function rememberFrozen(pKey, pText)
+    {
+        let tMap = Object.assign({}, root.frozenValues);   // kopya: yeni nesne atayinca binding'ler guncellenir
+        tMap[pKey] = pText;
+        root.frozenValues = tMap;
+    }
+    function forgetFrozen(pKey)
+    {
+        let tMap = Object.assign({}, root.frozenValues);
+        delete tMap[pKey];
+        root.frozenValues = tMap;
+    }
 
-[CustomMessages]
-turkish.ShortcutsGroup=Kısayollar:
-english.ShortcutsGroup=Shortcuts:
-turkish.DesktopIcon=Masaüstüne kısayol oluştur
-english.DesktopIcon=Create a desktop shortcut
-turkish.StartMenuIcon=Başlat menüsüne ekle
-english.StartMenuIcon=Add to the Start menu
-turkish.NpcapTitle=Npcap
-english.NpcapTitle=Npcap
-turkish.NpcapSubtitle=Paket yakalama sürücüsü
-english.NpcapSubtitle=Packet capture driver
-turkish.NpcapInfo=Bu bilgisayarda Npcap bulunamadı. Prime Sniffer'ın paket yakalayabilmesi için Npcap gereklidir.%n%nİşaretli bırakırsanız Npcap resmi siteden (npcap.com) indirilir ve kurulumu açılır.
-english.NpcapInfo=Npcap was not found on this computer. Prime Sniffer needs Npcap to capture packets.%n%nIf checked, Npcap is downloaded from the official site (npcap.com) and its installer is opened.
-turkish.NpcapOption=Npcap'i şimdi indir ve kur (internet bağlantısı gerekir)
-english.NpcapOption=Download and install Npcap now (internet connection required)
-turkish.NpcapDownloading=Npcap indiriliyor...
-english.NpcapDownloading=Downloading Npcap...
-turkish.NpcapDownloadFailed=Npcap indirilemedi:%n%1%n%nPrime Sniffer yine de kurulacak.%nNpcap indirme sayfası tarayıcıda açılsın mı?
-english.NpcapDownloadFailed=Npcap could not be downloaded:%n%1%n%nPrime Sniffer will still be installed.%nOpen the Npcap download page in your browser?
-turkish.NpcapRunInfo=Şimdi Npcap kurulumu açılacak.%n%nAdımları takip edin ve "Install Npcap in WinPcap API-compatible Mode" seçeneğini işaretli bırakın.
-english.NpcapRunInfo=The Npcap installer will open now.%n%nFollow its steps and keep "Install Npcap in WinPcap API-compatible Mode" checked.
-turkish.NpcapInstalling=Npcap kuruluyor...
-english.NpcapInstalling=Installing Npcap...
-turkish.NpcapNotInstalled=Npcap kurulmadı. Npcap kurulana kadar paket yakalama çalışmaz.%n%nNpcap indirme sayfası şimdi açılsın mı?
-english.NpcapNotInstalled=Npcap was not installed. Packet capture will not work until Npcap is installed.%n%nOpen the Npcap download page now?
-turkish.ReadyNpcap=Npcap:
-english.ReadyNpcap=Npcap:
-turkish.ReadyNpcapFound=Kurulu
-english.ReadyNpcapFound=Already installed
-turkish.ReadyNpcapInstall=İndirilecek ve kurulumu açılacak
-english.ReadyNpcapInstall=Will be downloaded and its installer opened
-turkish.ReadyNpcapSkip=Kurulmayacak (paket yakalama çalışmaz)
-english.ReadyNpcapSkip=Will not be installed (packet capture will not work)
-turkish.OpenNpcapPage=Npcap indirme sayfasını aç (paket yakalama için gerekli)
-english.OpenNpcapPage=Open the Npcap download page (required for packet capture)
-turkish.InstallingRuntime=Microsoft Visual C++ Runtime kuruluyor...
-english.InstallingRuntime=Installing Microsoft Visual C++ Runtime...
-turkish.RemoveUserData=Kurallarınız ve ayarlarınız da silinsin mi?%n%n(Npcap kaldırılmaz.)
-english.RemoveUserData=Also delete your rules and settings?%n%n(Npcap is not removed.)
+    function numberOf(pText)
+    {
+        if (pText === "true")
+        {
+            return 1;
+        }
+        if (pText === "false")
+        {
+            return 0;
+        }
+        return parseFloat(pText);
+    }
 
-[Tasks]
-Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:ShortcutsGroup}"
-Name: "startmenuicon"; Description: "{cm:StartMenuIcon}"; GroupDescription: "{cm:ShortcutsGroup}"
+    ColumnLayout
+    {
+        anchors.fill: parent
+        anchors.margins: 12
+        spacing: 10
 
-[Files]
-; SourceDir (C:\PrimeSniffer_Dist) icindeki her sey. vc_redist ayrica gecici klasore alinir.
-Source: "*"; DestDir: "{app}"; Excludes: "vc_redist*.exe"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall skipifsourcedoesntexist
+        RowLayout
+        {
+            Layout.fillWidth: true
+            Label
+            {
+                text: qsTr("Variable Manager")
+                color: "#cdd6f4"
+                font.bold: true
+                font.pixelSize: 15
+            }
+            Item
+            {
+                Layout.fillWidth: true
+            }
+            Rectangle
+            {
+                visible: injection.connected && injection.activeCount > 0
+                implicitWidth: injBadgeLabel.implicitWidth + 14
+                implicitHeight: 22
+                radius: 11
+                color: "#3e2029"
+                border.color: "#f38ba8"
+                Label
+                {
+                    id: injBadgeLabel
+                    anchors.centerIn: parent
+                    text: qsTr("INJECTING: %1").arg(injection.activeCount)
+                    color: "#f38ba8"
+                    font.bold: true
+                    font.pixelSize: 11
+                }
+            }
+            PanelCloseButton
+            {
+                onClicked: root.closeRequested()
+            }
+        }
 
-[Icons]
-Name: "{autoprograms}\Prime Sniffer"; Filename: "{app}\prime-sniffer.exe"; Tasks: startmenuicon
-Name: "{autodesktop}\Prime Sniffer"; Filename: "{app}\prime-sniffer.exe"; Tasks: desktopicon
+        Label
+        {
+            Layout.fillWidth: true
+            visible: root.trackedRules.length === 0
+            text: qsTr("Click \"Open in Tracker\" on a rule to track its variables here. Double-click a value to inject a new one.")
+            color: "#6c7086"
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap
+        }
 
-[Run]
-; MSVC runtime (zaten kuruluysa hemen kapanir)
-Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "{cm:InstallingRuntime}"; Flags: waituntilterminated skipifdoesntexist
-; Bitis ekrani secenekleri
-Filename: "{#NpcapPage}"; Description: "{cm:OpenNpcapPage}"; Flags: shellexec postinstall skipifsilent; Check: NpcapMissing
-Filename: "{app}\prime-sniffer.exe"; Description: "{cm:LaunchProgram,Prime Sniffer}"; Flags: nowait postinstall skipifsilent
+        Flickable
+        {
+            id: cardFlick
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            contentWidth: width
+            contentHeight: cardGrid.implicitHeight
+            boundsBehavior: Flickable.StopAtBounds
 
-[Code]
-var
-  NpcapPage: TInputOptionWizardPage;
-  DownloadPage: TDownloadWizardPage;
-  NpcapFoundAtStart: Boolean;
-  NpcapDownloaded: Boolean;
+            ScrollBar.vertical: ScrollBar
+            {
+                visible: cardFlick.contentHeight > cardFlick.height + 1
+                contentItem: Rectangle
+                {
+                    implicitWidth: 5
+                    radius: 3
+                    color: "#45475a"
+                }
+            }
 
-// Npcap kurulu mu? (System32 Npcap klasorundeki wpcap.dll ya da kayit defteri anahtari)
-function NpcapInstalled: Boolean;
-begin
-  Result := FileExists(ExpandConstant('{sys}\Npcap\wpcap.dll'))
-            or RegKeyExists(HKLM32, 'SOFTWARE\Npcap')
-            or RegKeyExists(HKLM64, 'SOFTWARE\Npcap');
-end;
+            GridLayout
+            {
+                id: cardGrid
+                width: cardFlick.width - (cardFlick.contentHeight > cardFlick.height + 1 ? 10 : 0)
+                columns: root.columnCount
+                columnSpacing: 12
+                rowSpacing: 12
 
-// [Run] bolumu icin: bitis ekraninda Npcap hala yoksa sayfa secenegi gosterilir
-function NpcapMissing: Boolean;
-begin
-  Result := not NpcapInstalled;
-end;
+                Repeater
+                {
+                    model: root.trackedRules
 
-procedure OpenNpcapPage;
-var
-  tErrorCode: Integer;
-begin
-  ShellExec('open', '{#NpcapPage}', '', '', SW_SHOWNORMAL, ewNoWait, tErrorCode);
-end;
+                    Rectangle
+                    {
+                        id: trackCard
+                        readonly property string ruleName: modelData
+                        readonly property var rows: root.ruleSource ? (root.ruleSource.schemeRevision, root.ruleSource.trackerRowsByRule(ruleName)) : []
+                        readonly property var lastVals: captureController.lastValues[ruleName] || []
+                        readonly property string injectPrefix: root.ruleSource ? root.ruleSource.injectPrefixByRule(ruleName) : ""
 
-function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
-begin
-  Result := True;
-end;
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1   // butun kartlar esit genislikte
+                        Layout.alignment: Qt.AlignTop
+                        implicitHeight: trackLayout.implicitHeight + 16
+                        color: "#1e1e2e"
+                        radius: 8
+                        border.color: "#a6e3a1"
+                        border.width: 1
 
-procedure InitializeWizard;
-begin
-  NpcapFoundAtStart := NpcapInstalled;
-  NpcapDownloaded := False;
+                        ColumnLayout
+                        {
+                            id: trackLayout
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 2
 
-  // Npcap sayfasi: kisayollar (Tasks) sayfasindan hemen sonra
-  NpcapPage := CreateInputOptionPage(wpSelectTasks,
-    CustomMessage('NpcapTitle'), CustomMessage('NpcapSubtitle'),
-    CustomMessage('NpcapInfo'), False, False);
-  NpcapPage.Add(CustomMessage('NpcapOption'));
-  NpcapPage.Values[0] := True;
+                            RowLayout
+                            {
+                                Layout.fillWidth: true
+                                Layout.bottomMargin: 4
+                                Label
+                                {
+                                    Layout.fillWidth: true
+                                    text: trackCard.ruleName
+                                    color: "#cdd6f4"
+                                    font.bold: true
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                                PanelCloseButton
+                                {
+                                    ToolTip.text: qsTr("Stop tracking this rule")
+                                    onClicked: root.untrackRequested(trackCard.ruleName)
+                                }
+                            }
 
-  DownloadPage := CreateDownloadPage(CustomMessage('NpcapTitle'), CustomMessage('NpcapDownloading'), @OnDownloadProgress);
-end;
+                            Label
+                            {
+                                visible: trackCard.rows.length === 0
+                                text: qsTr("Rule not found or has no variables.")
+                                color: "#6c7086"
+                                font.pixelSize: 11
+                            }
 
-// Npcap zaten kuruluysa Npcap sayfasi hic gosterilmez
-function ShouldSkipPage(PageID: Integer): Boolean;
-begin
-  Result := (PageID = NpcapPage.ID) and NpcapFoundAtStart;
-end;
+                            Repeater
+                            {
+                                model: trackCard.rows
 
-function WantNpcap: Boolean;
-begin
-  Result := (not NpcapFoundAtStart) and NpcapPage.Values[0];
-end;
+                                Rectangle
+                                {
+                                    id: varRow
+                                    readonly property bool isHeader: modelData.kind === "header"
+                                    readonly property bool inStruct: !isHeader && modelData.groupId > 0
+                                    readonly property bool isBool: modelData.type === "bool"
+                                    readonly property int valueIndex: isHeader ? -1 : modelData.valueIndex
+                                    readonly property string key: trackCard.injectPrefix + "|" + valueIndex
+                                    readonly property bool hasValue: !isHeader && valueIndex < trackCard.lastVals.length
+                                    readonly property string liveText: hasValue ? trackCard.lastVals[valueIndex] : ""
+                                    readonly property var ch: (!isHeader && trackCard.injectPrefix !== "") ? injection.channels[varRow.key] : undefined
+                                    readonly property bool isInjected: ch !== undefined && ch.enabled === true
+                                    readonly property string injectedText: !isInjected ? ""
+                                                                           : (isBool ? (ch.value !== 0 ? "true" : "false") : Number(ch.value).toFixed(3))
+                                    // Canli deger zorlanan degerden farkliysa gercek degerdir (gelen veri, RX).
+                                    // Aynisiysa kabloya zorlanan deger cikiyordur (giden veri, TX): donmus degeri goster.
+                                    readonly property bool liveIsReal: isInjected && hasValue
+                                                                       && Math.abs(root.numberOf(liveText) - ch.value) > 1.0e-4 * Math.max(1, Math.abs(ch.value))
+                                    readonly property string realText: !isInjected ? ""
+                                                                       : (liveIsReal ? liveText : (root.frozenValues[varRow.key] || "—"))
+                                    property bool editing: false
 
-// "Kurulmaya hazir" ozetine Npcap durumunu ekle
-function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
-                         MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
-begin
-  Result := '';
-  if MemoDirInfo <> '' then
-  begin
-    Result := Result + MemoDirInfo + NewLine + NewLine;
-  end;
-  if MemoTasksInfo <> '' then
-  begin
-    Result := Result + MemoTasksInfo + NewLine + NewLine;
-  end;
+                                    function displayText(pText)
+                                    {
+                                        if (varRow.isBool && (pText === "true" || pText === "false"))
+                                        {
+                                            return (pText === "true" ? "● " : "○ ") + pText;
+                                        }
+                                        return pText;
+                                    }
 
-  Result := Result + CustomMessage('ReadyNpcap') + NewLine + Space;
-  if NpcapFoundAtStart then
-  begin
-    Result := Result + CustomMessage('ReadyNpcapFound');
-  end
-  else if WantNpcap then
-  begin
-    Result := Result + CustomMessage('ReadyNpcapInstall');
-  end
-  else
-  begin
-    Result := Result + CustomMessage('ReadyNpcapSkip');
-  end;
-end;
+                                    function canInject()
+                                    {
+                                        if (trackCard.injectPrefix === "")
+                                        {
+                                            root.notifyRequested(qsTr("No dataref prefix is set for rule '%1' (developer mode).").arg(trackCard.ruleName), true);
+                                            return false;
+                                        }
+                                        if (!injection.connected)
+                                        {
+                                            root.notifyRequested(qsTr("Injection is not connected (Settings > Injection)."), true);
+                                            return false;
+                                        }
+                                        return true;
+                                    }
 
-// "Kur" butonuna basilinca once Npcap indirilir (basarisiz olursa uygulama yine kurulur)
-function NextButtonClick(CurPageID: Integer): Boolean;
-begin
-  Result := True;
-  if (CurPageID = wpReady) and WantNpcap then
-  begin
-    DownloadPage.Clear;
-    DownloadPage.Add('{#NpcapUrl}', 'npcap-setup.exe', '');
-    DownloadPage.Show;
-    try
-      try
-        DownloadPage.Download;
-        NpcapDownloaded := True;
-      except
-        if MsgBox(FmtMessage(CustomMessage('NpcapDownloadFailed'), [GetExceptionMessage]),
-                  mbError, MB_YESNO) = IDYES then
-        begin
-          OpenNpcapPage;
-        end;
-      end;
-    finally
-      DownloadPage.Hide;
-    end;
-  end;
-end;
+                                    function toggleBool()
+                                    {
+                                        if (!varRow.canInject())
+                                        {
+                                            return;
+                                        }
+                                        let tCurrent = varRow.isInjected ? (varRow.ch.value !== 0) : (varRow.liveText === "true");
+                                        if (!varRow.isInjected)
+                                        {
+                                            root.rememberFrozen(varRow.key, varRow.hasValue ? varRow.liveText : "—");
+                                        }
+                                        injection.setOverride(trackCard.injectPrefix, varRow.valueIndex, tCurrent ? 0 : 1, true);
+                                    }
 
-// Dosyalar kopyalandiktan sonra indirilen Npcap kurulumunu ac ve bitmesini bekle
-procedure CurStepChanged(CurStep: TSetupStep);
-var
-  tResultCode: Integer;
-begin
-  if (CurStep = ssPostInstall) and NpcapDownloaded then
-  begin
-    MsgBox(CustomMessage('NpcapRunInfo'), mbInformation, MB_OK);
-    WizardForm.StatusLabel.Caption := CustomMessage('NpcapInstalling');
+                                    function startEdit()
+                                    {
+                                        if (varRow.isBool)
+                                        {
+                                            varRow.toggleBool();
+                                            return;
+                                        }
+                                        if (!varRow.canInject())
+                                        {
+                                            return;
+                                        }
+                                        valueEdit.text = varRow.isInjected ? varRow.injectedText : varRow.liveText;
+                                        varRow.editing = true;
+                                        valueEdit.forceActiveFocus();
+                                        valueEdit.selectAll();
+                                    }
+                                    function commitEdit()
+                                    {
+                                        let tValue = parseFloat(valueEdit.text);
+                                        if (isNaN(tValue))
+                                        {
+                                            root.notifyRequested(qsTr("'%1' is not a number.").arg(valueEdit.text), true);
+                                            return;
+                                        }
+                                        if (!varRow.isInjected)
+                                        {
+                                            root.rememberFrozen(varRow.key, varRow.hasValue ? varRow.liveText : "—");
+                                        }
+                                        injection.setOverride(trackCard.injectPrefix, varRow.valueIndex, tValue, true);
+                                        varRow.editing = false;
+                                    }
+                                    function release()
+                                    {
+                                        injection.setOverride(trackCard.injectPrefix, varRow.valueIndex, varRow.ch ? varRow.ch.value : 0, false);
+                                        root.forgetFrozen(varRow.key);
+                                    }
 
-    // /winpcap_mode=yes : Npcap penceresinde WinPcap uyumlu mod isaretli gelir
-    Exec(ExpandConstant('{tmp}\npcap-setup.exe'), '/winpcap_mode=yes', '',
-         SW_SHOWNORMAL, ewWaitUntilTerminated, tResultCode);
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: isHeader ? 6 : 0
+                                    implicitHeight: isHeader ? 20 : 26
+                                    radius: 4
+                                    color: isHeader ? "transparent"
+                                                    : (varRow.isInjected ? "#2e1b24" : (valueIndex % 2 === 0 ? "#181825" : "transparent"))
 
-    if not NpcapInstalled then
-    begin
-      if MsgBox(CustomMessage('NpcapNotInstalled'), mbConfirmation, MB_YESNO) = IDYES then
-      begin
-        OpenNpcapPage;
-      end;
-    end;
-  end;
-end;
+                                    RowLayout
+                                    {
+                                        visible: varRow.isHeader
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 4
+                                        spacing: 8
+                                        Label
+                                        {
+                                            text: varRow.isHeader ? modelData.name : ""
+                                            color: "#b4befe"
+                                            font.bold: true
+                                            font.pixelSize: 10
+                                        }
+                                        Rectangle
+                                        {
+                                            Layout.fillWidth: true
+                                            implicitHeight: 1
+                                            color: "#45475a"
+                                        }
+                                    }
 
-// Kaldirirken: kurallar ve ayarlar da silinsin mi? (varsayilan: Hayir)
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-begin
-  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
-  begin
-    if MsgBox(CustomMessage('RemoveUserData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
-    begin
-      DelTree(ExpandConstant('{userappdata}\EPST\PacketSniffer'), True, True, True);
-      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\EPST\PacketSniffer');
-    end;
-  end;
-end;
+                                    Rectangle
+                                    {
+                                        visible: varRow.isInjected
+                                        width: 3
+                                        height: parent.height
+                                        radius: 2
+                                        color: "#f38ba8"
+                                    }
+
+                                    RowLayout
+                                    {
+                                        visible: !varRow.isHeader
+                                        anchors.fill: parent
+                                        anchors.leftMargin: varRow.inStruct ? 18 : 8
+                                        anchors.rightMargin: 6
+                                        spacing: 8
+
+                                        Label
+                                        {
+                                            Layout.fillWidth: true
+                                            text: varRow.isHeader ? "" : modelData.name
+                                            color: varRow.isInjected ? "#f5c2d0" : "#bac2de"
+                                            font.pixelSize: 11
+                                            font.bold: varRow.isInjected
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Label
+                                        {
+                                            visible: varRow.isInjected && !varRow.editing
+                                            text: varRow.displayText(varRow.realText)
+                                            color: "#6c7086"
+                                            font.family: "Consolas"
+                                            font.pixelSize: 11
+                                            HoverHandler { id: realHover }
+                                            ToolTip.visible: realHover.hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: varRow.liveIsReal ? qsTr("Real value (not used while injected)")
+                                                                            : qsTr("Last value before the injection")
+                                        }
+
+                                        Label
+                                        {
+                                            id: valueLabel
+                                            visible: !varRow.editing
+                                            text: varRow.displayText(varRow.isInjected ? varRow.injectedText : (varRow.hasValue ? varRow.liveText : "—"))
+                                            color: varRow.isInjected ? (varRow.ch.sync === 3 ? "#fab387" : "#f38ba8")
+                                                                     : (varRow.hasValue ? "#a6e3a1" : "#45475a")
+                                            font.family: "Consolas"
+                                            font.pixelSize: 12
+                                            font.bold: true
+
+                                            MouseArea
+                                            {
+                                                id: valueMouse
+                                                anchors.fill: parent
+                                                anchors.margins: -4
+                                                hoverEnabled: true
+                                                cursorShape: varRow.isBool ? Qt.PointingHandCursor : Qt.IBeamCursor
+                                                onDoubleClicked: varRow.startEdit()
+                                            }
+                                            ToolTip.visible: valueMouse.containsMouse
+                                            ToolTip.delay: 600
+                                            ToolTip.text: !varRow.isInjected ? (varRow.isBool ? qsTr("Double-click to inject the opposite value")
+                                                                                              : qsTr("Double-click to inject a value"))
+                                                          : (varRow.ch.sync === 3 ? qsTr("Injected, but not confirmed by the target yet")
+                                                                                   : (varRow.isBool ? qsTr("Injected. Double-click to flip, ✕ to release")
+                                                                                                    : qsTr("Injected. Double-click to change, ✕ to release")))
+                                        }
+
+                                        TextField
+                                        {
+                                            id: valueEdit
+                                            visible: varRow.editing
+                                            Layout.preferredWidth: 80
+                                            Layout.preferredHeight: 22
+                                            horizontalAlignment: TextInput.AlignRight
+                                            font.family: "Consolas"
+                                            font.pixelSize: 11
+                                            color: "#cdd6f4"
+                                            padding: 2
+                                            validator: DoubleValidator { locale: "C" }
+                                            background: Rectangle { color: "#11111b"; radius: 3; border.color: "#f38ba8" }
+                                            onAccepted: varRow.commitEdit()
+                                            Keys.onEscapePressed: varRow.editing = false
+                                            onActiveFocusChanged:
+                                            {
+                                                if (!activeFocus)
+                                                {
+                                                    varRow.editing = false;
+                                                }
+                                            }
+                                        }
+
+                                        Button
+                                        {
+                                            id: releaseBtn
+                                            visible: varRow.isInjected && !varRow.editing
+                                            Layout.preferredWidth: 18
+                                            Layout.preferredHeight: 18
+                                            onClicked: varRow.release()
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: qsTr("Stop injecting")
+                                            contentItem: Text
+                                            {
+                                                text: "✕"
+                                                color: releaseBtn.hovered ? "#11111b" : "#f38ba8"
+                                                font.bold: true
+                                                font.pixelSize: 10
+                                                horizontalAlignment: Text.AlignHCenter
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                            background: Rectangle
+                                            {
+                                                radius: 3
+                                                color: releaseBtn.hovered ? "#f38ba8" : "transparent"
+                                                border.color: "#f38ba8"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
