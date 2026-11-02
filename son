@@ -1,43 +1,715 @@
-"XPLMMap" üzerine "XPLMCreateMapLayer" ile katman eklenerek bu katmana, Xplane gömülü 2 metodu ve OpenGL yardımıyla Harita gereksinimlerimiz Xplane dışına çıkmaya gerek kalmadan aşşağıda belirteceğim kısıtlar çerçevesinde çözülebilir.
+==============================================================================
+ HARITA PLUGIN  0.2 -> 0.3  GUNCELLEME TALIMATI
+==============================================================================
 
-1) Xplane hazır layer üzeri çizim metotları sadece 2 tane var:
-	- "XPLMDrawMapLabel": Haritanın istenilen harita koordinatına yazı yazar.
-	- "XPLMDrawMapIconFromSheet": Bir pngden haritanın istenilen harita koordinatına bir işaretleme yapar.
-	- Bunları kullanırken ve XPLM üzerine OpenGL çizim yapılırken lat/lon koordinatları "XPLMMapProject" ile harita koordinatlarına dönüştürmek gerekiyor.
+Ozet: X-Plane dolu sekilleri (panel zemini, butonlar, nokta isaretleri, bolge
+dolgusu) cizmiyordu; sadece cizgiler gorunuyordu. Nedeni muhtemelen X-Plane'in
+acik biraktigi GL_CULL_FACE ("yuz ayiklama"). 0.3'te cizim sirasinda bu ayar
+kapatiliyor, harita cizimleri ve panel yeniden tasarlandi.
 
-2) Layer üzerine çizgi poligon çizilebilecek XPlanede hazir bir metot yok. Ancak layera OpenGL ile çizilebilir.
+Degisen dosyalar (diger dosyalara DOKUNMA):
+  1. src/GLInclude.h   -> sona yeni sinif eklenir
+  2. src/MapLayer.cpp  -> 5 yerde degisiklik
+  3. src/ButtonPanel.cpp -> dosyanin TAMAMI degisir
+  4. src/Plugin.cpp    -> 1 satir (surum)
+  5. README.md         -> 2 yerde surum numarasi (istege bagli)
+ButtonPanel.h, ClickWindow, Overlay, Drawings, Geo, ScreenMath, ScreenState,
+Log, CMakeLists.txt ve tests DEGISMIYOR.
 
-3) Havalimanı navaids vs XPLMMapde zaten çiziliyor koordinat nokta bilgisi gerekirse veritabanı kullanımına gerek yok "XPLMNavigation" API'si kullanılabilir. (ör LTFM yazıp rota kurmak için kullanılabilir.)
+Isaretler:
+  [BUL]       dosyada aranacak mevcut metin
+  [SIL]       silinecek aralik
+  [EKLE]      eklenecek metin
+  [DEGISTIR]  eski -> yeni
 
-4) Harita üzeri çizim rota işaretlemelerinde vs ihtiyaç duyulacak ekran tıklaması XPlane haritası üzerinde algılanamıyor <a> (API Map penceresinde tıklama desteklemiyor). Bu yüzden poligon nokta çizimi için şu yöntemi öneriyorum:
-	- Öncelikle harita üzerine harita boyut ve konumunu takip eden transparan XPLM penceresi açılır. <b> (Standart pencerelerde tıklama yakalanabiliyor.)
-	- "XPLMGetMouseLocationGlobal" ile callbackden gelen tıklamayla gelen imleç takip edilir.
-	- Xplane'in haritasını çizerken kullandığı OpenGL matrisi'nin tersi alınır.
-	- Bu ters matris ile ekran imlec konumumu harita koordinatına çevrilir.
-	- "XPLMMapUnproject" ile harita koordinatı lat/lon'a çevrilir.
-	- Elde edilen lat/lon ile yazdığımız OpenGL çizim fonksiyonları kullanılıp poligon, rota vs çizilebilir.
-5) 4. maddedeki <a*> kısıtı doğrultusunda önerilen <b*> çözüm adımı, yeni açılacak map üzeri pencere ile map penceresinin birebir boundlarının üst üste senkronize olmasını ve sekme taşıma işlemlerinde senkron hareket etmelerini gerektiriyor. 
+==============================================================================
+ 1) src/GLInclude.h
+==============================================================================
 
-	- Ancak Haritanın ekranda nerde olduğu bilgisini veren herhangi bir API metodu bulunmuyor. 
-	- Bu sorun için xplane harita çizdirirken yazdığı tersini kullandığımız OpenGL matrisi sınırlarını "bounds"dan her framede kontrol edip kendi penceremizi buna göre "XPLMSetWindowGeometry" ile ayarlayıp tam denk getirmeyi öneriyorum.
+[BUL] Dosyanin en sonundaki su blok:
 
-6) Tıklama penceresinin orderını "XPLMIsWindowFront" ile kontrol edip arkada kaldığı frame hemen "XPLMBringWindowFront" ile tekrar çizim için öne alınabilir.
+#ifndef GL_FRAMEBUFFER_BINDING
+#define GL_FRAMEBUFFER_BINDING 0x8CA6
+#endif
 
-7) OpenGL piksel cinsinden çalışırken XPLM pencereleri boxel cinsiyle çalışıyor. Bu cins farkı UI ölçekleme %100 değilse birim farkı yaratıyor. Bu duruma da XPLM ile çalışılırken dikkat edilmeli.
-
-8) OpenGL çizimleri "XPLMMapProject" ile her framede tekrar hesaplandığından zoom ve pan için ekstra bir iş gerekmiyor.
-
-9) XPLMMap otomatik gösterdikleri: 
- 	- apt.dat poligonları, nav çizimleri, IFR havayolları, FMS rotası, uçak, yaklaşmalar.
-
-10) XPLMMap otomatik yapılmayan ancak XPLM build-in metotlarıyla haritada doğrudan yapabılabilenler: 
- 	- "XPLMDrawMapLabel" ile labeling, "XPLMDrawMapIconFromSheet" ile harita işaretlemeleri.
-
-11) XPLMMap üzerinde doğrudan yapılamayıp, XPLMMap penceresi üzerine standart XPLM penceresi bindirilip bu pencere aracılığıyla yapılabilenler: 
-	- Haritaya tıklama yoluyla rota, çizgi, poligon, bölge çizdirme alan işaretleme, KAŞIF tarzı sağ sol işaretleme buton panelleri vs ekleme.
+[EKLE] Bu blogun HEMEN ALTINA (dosyanin sonuna):
 
 
-XPLMMap üzerine senkronize XPLM window açma çözümü yerine, alternatif olarak aşşağıdaki plan da uygulanabilir.
+// X-Plane bazi durumlarda "yuz ayiklama"yi (GL_CULL_FACE) acik birakiyor.
+// O zaman ters yonde cizilen dolu sekiller (kare, ucgen, daire) hic
+// gorunmuyor; cizgiler etkilenmiyor. Cizim boyunca kapatip sonra eski
+// haline donduruyoruz:  { CullFaceOff guard;  ...cizim... }
+class CullFaceOff {
+public:
+    CullFaceOff() : wasOn_(glIsEnabled(GL_CULL_FACE)) {
+        if (wasOn_) glDisable(GL_CULL_FACE);
+    }
+    ~CullFaceOff() {
+        if (wasOn_) glEnable(GL_CULL_FACE);
+    }
 
-1) XPlane harita zeminini dsf dosyalarından public bir tool ile dinamik olarak oluşturuluyor. havalimani navaid vesaire çizdirmek için tüm verimiz da veritabanımızda hazır bulunuyor.
-2) XPLMMap kullanmak yerine dsf tool ile kendi harita windowumuzu 0dan kendimiz çizersek <a*> zorluğu ve dolaylı olarak 5. maddedeki çözüm karmaşıklığı ortadan kalkar ve tek harita penceresiyle tüm gereksinimler sağlanabilir. 
+private:
+    GLboolean wasOn_;
+};
+
+==============================================================================
+ 2) src/MapLayer.cpp  (5 degisiklik)
+==============================================================================
+
+--- 2a) Cizim yardimcilari ---------------------------------------------------
+
+[SIL] Anonim namespace icindeki su uc fonksiyonun TAMAMI:
+      - "// Lat/lon noktalarindan cizgi ciz..." yorumuyla baslayan
+        void DrawPolyline(...) { ... }
+      - "// Harita biriminde, ekranda sabit boyutlu kare..." yorumuyla baslayan
+        void DrawSquare(...) { ... }
+      - void DrawVertices(...) { ... }
+      Yani DrawPolyline'in ustundeki yorumdan, DrawVertices'in kapanis "}"
+      satirina kadar her sey. (Ustunde "void Project(...)", altinda
+      "double PathLengthNm(...)" kalir.)
+
+[EKLE] Silinen yerin yerine:
+
+struct Color {
+    float r, g, b, a;
+};
+const Color kCyan = {0.0f, 0.72f, 0.95f, 1.0f};     // nokta ve rota
+const Color kGreen = {0.10f, 0.75f, 0.35f, 1.0f};   // bolge
+const Color kOrange = {1.0f, 0.50f, 0.05f, 1.0f};   // yarim kalan cizim
+const Color kMagenta = {0.85f, 0.15f, 0.85f, 0.9f}; // demo rota
+const Color kYellow = {0.95f, 0.75f, 0.0f, 0.9f};   // ucak izi
+const Color kWhite = {1.0f, 1.0f, 1.0f, 1.0f};
+const Color kShadow = {0.0f, 0.0f, 0.0f, 0.45f};    // cizgilerin altindaki koyu kenar
+
+void SetColor(const Color& c, float alphaScale = 1.0f) { glColor4f(c.r, c.g, c.b, c.a * alphaScale); }
+
+// Lat/lon listesini, uzun segmentleri buyuk daire boyunca bolerek harita
+// koordinatina cevirir (cizgi haritanin projeksiyonuna uygun egilsin).
+std::vector<std::pair<float, float>> ProjectPath(XPLMMapProjectionID proj, const std::vector<LatLon>& pts,
+                                                 bool closed) {
+    std::vector<LatLon> dense;
+    for (size_t i = 0; i + 1 < pts.size(); ++i) DensifySegment(pts[i], pts[i + 1], kDensifyNm, dense);
+    if (closed && pts.size() >= 3) {
+        DensifySegment(pts.back(), pts.front(), kDensifyNm, dense);
+    } else if (!pts.empty()) {
+        dense.push_back(pts.back());
+    }
+    std::vector<std::pair<float, float>> out;
+    out.reserve(dense.size());
+    for (const auto& p : dense) {
+        float x, y;
+        Project(proj, p, &x, &y);
+        out.emplace_back(x, y);
+    }
+    return out;
+}
+
+void LineStrip(const std::vector<std::pair<float, float>>& v, bool closed) {
+    glBegin(closed ? GL_LINE_LOOP : GL_LINE_STRIP);
+    for (const auto& p : v) glVertex2f(p.first, p.second);
+    glEnd();
+}
+
+// Koyu bir kenarla cizgi: her zemin rengi uzerinde okunur kalsin
+void DrawPath(XPLMMapProjectionID proj, const std::vector<LatLon>& pts, bool closed, float width,
+              const Color& c) {
+    if (pts.size() < 2) return;
+    auto v = ProjectPath(proj, pts, closed);
+    glLineWidth(width + 2.0f);
+    SetColor(kShadow);
+    LineStrip(v, closed);
+    glLineWidth(width);
+    SetColor(c);
+    LineStrip(v, closed);
+}
+
+// Dolu daire (harita biriminde merkez, yaricap)
+void Disc(float x, float y, float radius) {
+    const int kSeg = 20;
+    glBegin(GL_TRIANGLE_FAN);
+    glVertex2f(x, y);
+    for (int i = 0; i <= kSeg; ++i) {
+        float a = 6.2831853f * i / kSeg;
+        glVertex2f(x + radius * std::cos(a), y + radius * std::sin(a));
+    }
+    glEnd();
+}
+
+// Isaret: beyaz kenarli renkli daire. size: UI birimi (ekranda sabit boyut)
+void Marker(float x, float y, float upu, float size, const Color& c, bool centerDot) {
+    SetColor(kShadow);
+    Disc(x, y, (size + 1.5f) * upu);
+    SetColor(kWhite);
+    Disc(x, y, size * upu);
+    SetColor(c);
+    Disc(x, y, (size - 2.0f) * upu);
+    if (centerDot) {
+        glColor4f(0.05f, 0.12f, 0.2f, 1.0f);
+        Disc(x, y, 1.8f * upu);
+    }
+}
+
+void Markers(XPLMMapProjectionID proj, const std::vector<LatLon>& pts, float upu, float size, const Color& c) {
+    for (const auto& p : pts) {
+        float x, y;
+        Project(proj, p, &x, &y);
+        Marker(x, y, upu, size, c, false);
+    }
+}
+
+--- 2b) OnDraw icindeki cizim bolumu ------------------------------------------
+
+[BUL] OnDraw fonksiyonunda scissor ayarindan sonra gelen satir:
+    // fog yok, doku yok, isik yok, alpha test yok, saydamlik var, derinlik yok
+
+[SIL] Bu yorum satirindan baslayip,
+    // Durumu geri yukle
+satirinin HEMEN USTUNE kadar her sey (demo rota, ucak izi, bitmis sekiller,
+yarim kalan cizim ve imlec artisi bolumleri). "// Durumu geri yukle" ve
+altindaki satirlar KALIR.
+
+[EKLE] Silinen yerin yerine:
+
+    // Dolu sekillerin gorunmesi icin yuz ayiklamayi kapat (blok sonunda geri acilir)
+    CullFaceOff cullGuard;
+
+    // fog yok, doku yok, isik yok, alpha test yok, saydamlik var, derinlik yok
+    XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
+
+    // Demo rota (X-Plane nav verisinden bulunan iki havalimani arasi)
+    if (g_demoSet) {
+        std::vector<LatLon> demo = {g_demoFrom, g_demoTo};
+        DrawPath(proj, demo, false, 2.5f, kMagenta);
+    }
+
+    // Ucak izi
+    if (g_trail.size() >= 2) DrawPath(proj, g_trail, false, 2.0f, kYellow);
+
+    // Bitmis sekiller: once bolgeler (altta), sonra rotalar, en ustte noktalar
+    for (const auto& s : Drawings::Shapes()) {
+        if (s.kind != Drawings::ShapeKind::Region) continue;
+        if (!s.triangles.empty()) {
+            SetColor(kGreen, 0.28f);  // yari saydam dolgu
+            glBegin(GL_TRIANGLES);
+            for (int idx : s.triangles) {
+                float x, y;
+                Project(proj, s.pts[idx], &x, &y);
+                glVertex2f(x, y);
+            }
+            glEnd();
+        }
+        DrawPath(proj, s.pts, true, 2.5f, kGreen);
+        Markers(proj, s.pts, upu, 3.5f, kGreen);
+    }
+    for (const auto& s : Drawings::Shapes()) {
+        if (s.kind != Drawings::ShapeKind::Route) continue;
+        DrawPath(proj, s.pts, false, 3.0f, kCyan);
+        Markers(proj, s.pts, upu, 3.5f, kCyan);
+    }
+    for (const auto& s : Drawings::Shapes()) {
+        if (s.kind != Drawings::ShapeKind::Point) continue;
+        float x, y;
+        Project(proj, s.pts[0], &x, &y);
+        Marker(x, y, upu, 7.0f, kCyan, true);
+    }
+
+    // Yarim kalan cizim (turuncu) + son koseden imlece kesikli "lastik" cizgi
+    if (const Drawings::Shape* cur = Drawings::Current()) {
+        bool region = cur->kind == Drawings::ShapeKind::Region;
+        if (region && cur->pts.size() >= 3) {
+            std::vector<int> tris;
+            if (TriangulatePolygon(cur->pts, tris)) {  // olusan alani onizle
+                SetColor(kOrange, 0.18f);
+                glBegin(GL_TRIANGLES);
+                for (int idx : tris) {
+                    float x, y;
+                    Project(proj, cur->pts[idx], &x, &y);
+                    glVertex2f(x, y);
+                }
+                glEnd();
+            }
+        }
+        DrawPath(proj, cur->pts, false, 2.5f, kOrange);
+        if (g_hoverValid && !cur->pts.empty()) {
+            float x0, y0;
+            Project(proj, cur->pts.back(), &x0, &y0);
+            glLineWidth(2.0f);
+            SetColor(kOrange);
+            glEnable(GL_LINE_STIPPLE);
+            glLineStipple(3, 0x5555);
+            glBegin(GL_LINES);
+            glVertex2f(x0, y0);
+            glVertex2f(g_hoverMapX, g_hoverMapY);
+            if (region && cur->pts.size() >= 2) {
+                float x1, y1;
+                Project(proj, cur->pts.front(), &x1, &y1);
+                glVertex2f(g_hoverMapX, g_hoverMapY);
+                glVertex2f(x1, y1);
+            }
+            glEnd();
+            glDisable(GL_LINE_STIPPLE);
+        }
+        Markers(proj, cur->pts, upu, 4.0f, kOrange);
+    }
+
+    // Imlec artisi: hesaplanan konum imlecle tam ust uste olmali
+    if (ShowHover()) {
+        const float len = 10.0f * upu, gap = 3.0f * upu;
+        const float x = g_hoverMapX, y = g_hoverMapY;
+        for (int pass = 0; pass < 2; ++pass) {  // once koyu kenar, sonra beyaz
+            glLineWidth(pass == 0 ? 3.5f : 1.5f);
+            if (pass == 0) SetColor(kShadow, 1.6f); else SetColor(kWhite);
+            glBegin(GL_LINES);
+            glVertex2f(x - len, y); glVertex2f(x - gap, y);
+            glVertex2f(x + gap, y); glVertex2f(x + len, y);
+            glVertex2f(x, y - len); glVertex2f(x, y - gap);
+            glVertex2f(x, y + gap); glVertex2f(x, y + len);
+            glEnd();
+        }
+    }
+
+
+--- 2c) OnIcons fonksiyonu -----------------------------------------------------
+
+[DEGISTIR] OnIcons'un ilk iki satiri:
+    if (!g_iconOk) return;
+    // ikon sayfasi: 2 hucre yan yana (0: nokta, 1: rota kosesi)
+yerine:
+
+    // Noktalar artik OpenGL isaretiyle ciziliyor. X-Plane'in ikon fonksiyonu
+    // (XPLMDrawMapIconFromSheet) sadece teshis modunda, calistigini gormek
+    // icin ayrica cizilir: isaretin ustunde biraz sagda kucuk bir ikon.
+    if (!g_iconOk || !g_diag) return;
+    // ikon sayfasi: 2 hucre yan yana (0: nokta, 1: rota kosesi)
+
+[DEGISTIR] Ayni fonksiyondaki ikon cagrisi:
+        XPLMDrawMapIconFromSheet(layer, g_iconPath.c_str(), 0, 0, 2, 1, x, y,
+                                 xplm_MapOrientation_UI, 0.0f, 22.0f * upu);
+yerine:
+
+        XPLMDrawMapIconFromSheet(layer, g_iconPath.c_str(), 0, 0, 2, 1, x + 16 * upu, y + 16 * upu,
+                                 xplm_MapOrientation_UI, 0.0f, 14.0f * upu);
+
+--- 2d) OnLabels: nokta etiketi ------------------------------------------------
+
+[DEGISTIR] case Drawings::ShapeKind::Point icinde:
+    if (InBounds(x, y, ltrb, margin)) Label(layer, text, x, y + 16 * upu);
+yerine:
+    if (InBounds(x, y, ltrb, margin)) Label(layer, text, x, y + 20 * upu);
+
+--- 2e) OnLabels: rota etiketi -------------------------------------------------
+
+[DEGISTIR] case Drawings::ShapeKind::Route icinde (bitmis rota, "R%d  %.1f NM"):
+    if (InBounds(x, y, ltrb, margin)) Label(layer, text, x, y + 12 * upu);
+yerine:
+    if (InBounds(x, y, ltrb, margin)) Label(layer, text, x, y + 16 * upu);
+
+NOT: Yarim kalan rota ("%.1f NM") ve demo rota etiketlerindeki
+"y + 12 * upu" DEGISMEZ.
+
+==============================================================================
+ 3) src/ButtonPanel.cpp  (DOSYANIN TAMAMINI ASAGIDAKIYLE DEGISTIR)
+==============================================================================
+
+// ButtonPanel.cpp
+#include "ButtonPanel.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+#include "XPLMGraphics.h"
+
+#include "Drawings.h"
+#include "GLInclude.h"
+#include "MapLayer.h"
+#include "Overlay.h"
+#include "ScreenState.h"
+
+namespace ButtonPanel {
+
+namespace {
+
+// --- Yerlesim (boxel) ---------------------------------------------------------
+//
+//   +-----------------------------+
+//   | HARITA PLUGIN               |  baslik bandi
+//   |-----------------------------|
+//   | MOD                         |
+//   | [ Gezin  ] [ Nokta  ]       |  2x2 mod butonlari
+//   | [ Rota   ] [ Bolge  ]       |
+//   | ISLEM                       |
+//   | [Bitir] [Geri al] [Temizle] |  islem butonlari
+//   |-----------------------------|
+//   | Mod     Nokta               |  durum
+//   | Enlem   41.12345 N          |
+//   | Boylam  28.12345 E          |
+//   | Cizim   7                   |
+//   | Sol tik: nokta ekle         |  ipucu
+//   | (uyari)                     |
+//   +-----------------------------+
+const int kWidth = 196;
+const int kPad = 10;
+const int kTitleH = 26;
+const int kSectionH = 18;
+const int kModeH = 28;
+const int kActionH = 26;
+const int kGap = 6;
+const int kLineH = 15;
+const int kStatusLines = 6;
+
+int PanelHeight() {
+    return kTitleH + kGap + kSectionH + 2 * kModeH + kGap + kGap + kSectionH + kActionH + kGap * 2 +
+           kStatusLines * kLineH + kPad;
+}
+
+enum class Action { Pan, Point, Route, Region, Finish, Undo, Clear };
+
+struct Button {
+    const char* label;
+    Action action;
+    RectI rect;  // global boxel
+};
+
+XPLMWindowID g_window = nullptr;
+RectI g_rect;
+bool g_visible = false;
+
+// Butonlarin pencere icindeki yerleri (her cizimde/tiklamada yeniden hesaplanir)
+int Layout(int l, int t, Button* out) {
+    const int innerL = l + kPad, innerR = l + kWidth - kPad;
+    int y = t - kTitleH - kGap - kSectionH;  // "MOD" basliginin alti
+
+    const int modeW = (innerR - innerL - kGap) / 2;
+    const char* modeLabels[4] = {"Gezin", "Nokta", "Rota", "Bolge"};
+    const Action modeActions[4] = {Action::Pan, Action::Point, Action::Route, Action::Region};
+    int n = 0;
+    for (int i = 0; i < 4; ++i) {
+        int col = i % 2, row = i / 2;
+        RectI r;
+        r.left = innerL + col * (modeW + kGap);
+        r.right = r.left + modeW;
+        r.top = y - row * (kModeH + kGap);
+        r.bottom = r.top - kModeH;
+        out[n++] = {modeLabels[i], modeActions[i], r};
+    }
+    y -= 2 * kModeH + kGap + kGap + kSectionH;  // "ISLEM" basliginin alti
+
+    const int actW = (innerR - innerL - 2 * kGap) / 3;
+    const char* actLabels[3] = {"Bitir", "Geri al", "Temizle"};
+    const Action actActions[3] = {Action::Finish, Action::Undo, Action::Clear};
+    for (int i = 0; i < 3; ++i) {
+        RectI r;
+        r.left = innerL + i * (actW + kGap);
+        r.right = (i == 2) ? innerR : r.left + actW;
+        r.top = y;
+        r.bottom = y - kActionH;
+        out[n++] = {actLabels[i], actActions[i], r};
+    }
+    return n;
+}
+
+// Section basliklarinin y konumlari (yazi tabani)
+int ModeSectionY(int t) { return t - kTitleH - kGap - kSectionH + 5; }
+int ActionSectionY(int t) { return ModeSectionY(t) - 2 * kModeH - kGap - kGap - kSectionH; }
+int StatusTop(int t) { return ActionSectionY(t) - 5 - kActionH - kGap * 2; }
+
+bool Contains(const RectI& rc, int x, int y) {
+    return x >= rc.left && x <= rc.right && y >= rc.bottom && y <= rc.top;
+}
+
+bool IsActive(Action a) {
+    Drawings::Mode m = Drawings::GetMode();
+    return (a == Action::Pan && m == Drawings::Mode::Pan) ||
+           (a == Action::Point && m == Drawings::Mode::Point) ||
+           (a == Action::Route && m == Drawings::Mode::Route) ||
+           (a == Action::Region && m == Drawings::Mode::Region);
+}
+
+bool IsEnabled(Action a) {
+    bool hasCurrent = Drawings::Current() != nullptr;
+    bool hasAny = hasCurrent || Drawings::ShapeCount() > 0;
+    switch (a) {
+        case Action::Finish: return hasCurrent;
+        case Action::Undo:
+        case Action::Clear: return hasAny;
+        default: return true;
+    }
+}
+
+void Perform(Action a) {
+    switch (a) {
+        case Action::Pan: Drawings::SetMode(Drawings::Mode::Pan); break;
+        case Action::Point: Drawings::SetMode(Drawings::Mode::Point); break;
+        case Action::Route: Drawings::SetMode(Drawings::Mode::Route); break;
+        case Action::Region: Drawings::SetMode(Drawings::Mode::Region); break;
+        case Action::Finish: Drawings::Finish(); break;
+        case Action::Undo: Drawings::Undo(); break;
+        case Action::Clear: Drawings::Clear(); break;
+    }
+    Overlay::Update();  // pencereleri hemen yeni moda gore ayarla
+}
+
+// --- Cizim yardimcilari ------------------------------------------------------------
+
+void Fill(const RectI& r, float cr, float cg, float cb, float ca) {
+    glColor4f(cr, cg, cb, ca);
+    glBegin(GL_QUADS);
+    glVertex2i(r.left, r.bottom);
+    glVertex2i(r.right, r.bottom);
+    glVertex2i(r.right, r.top);
+    glVertex2i(r.left, r.top);
+    glEnd();
+}
+
+void Frame(const RectI& r, float cr, float cg, float cb, float ca) {
+    glColor4f(cr, cg, cb, ca);
+    glLineWidth(1.0f);
+    glBegin(GL_LINE_LOOP);
+    glVertex2f(r.left + 0.5f, r.bottom + 0.5f);
+    glVertex2f(r.right - 0.5f, r.bottom + 0.5f);
+    glVertex2f(r.right - 0.5f, r.top - 0.5f);
+    glVertex2f(r.left + 0.5f, r.top - 0.5f);
+    glEnd();
+}
+
+void HLine(int x0, int x1, int y, float a) {
+    glColor4f(0.35f, 0.38f, 0.44f, a);
+    glBegin(GL_LINES);
+    glVertex2f(float(x0), y + 0.5f);
+    glVertex2f(float(x1), y + 0.5f);
+    glEnd();
+}
+
+void Text(const float* color, int x, int y, const char* s) {
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "%s", s);
+    float c[3] = {color[0], color[1], color[2]};
+    XPLMDrawString(c, x, y, buf, nullptr, xplmFont_Proportional);
+}
+
+int TextWidth(const char* s) {
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "%s", s);
+    return static_cast<int>(XPLMMeasureString(xplmFont_Proportional, buf, static_cast<int>(std::strlen(buf))));
+}
+
+const float kWhite[3] = {0.96f, 0.97f, 0.98f};
+const float kGrey[3] = {0.62f, 0.66f, 0.72f};
+const float kDim[3] = {0.40f, 0.43f, 0.48f};
+const float kCyanText[3] = {0.45f, 0.85f, 1.0f};
+const float kYellow[3] = {1.0f, 0.80f, 0.25f};
+
+const char* Hint() {
+    switch (Drawings::GetMode()) {
+        case Drawings::Mode::Pan: return "Haritayi surukleyerek gezin";
+        case Drawings::Mode::Point: return "Sol tik: nokta ekle";
+        case Drawings::Mode::Route:
+        case Drawings::Mode::Region: return "Sol tik: kose  Sag tik: bitir";
+    }
+    return "";
+}
+
+void OnDraw(XPLMWindowID id, void*) {
+    Screen::CaptureWindowTransform(Overlay::Diagnostics());
+
+    int l, t, r, b;
+    XPLMGetWindowGeometry(id, &l, &t, &r, &b);
+    int mx = 0, my = 0;
+    XPLMGetMouseLocationGlobal(&mx, &my);
+
+    CullFaceOff cullGuard;  // dolu sekiller gorunsun
+    XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
+
+    int fontH = 10;
+    XPLMGetFontDimensions(xplmFont_Proportional, nullptr, &fontH, nullptr);
+
+    // Zemin, baslik bandi, cerceve
+    RectI bg = {l, t, r, b};
+    Fill(bg, 0.07f, 0.08f, 0.10f, 0.94f);
+    RectI title = {l, t, r, t - kTitleH};
+    Fill(title, 0.11f, 0.13f, 0.17f, 1.0f);
+    Frame(bg, 0.30f, 0.33f, 0.38f, 1.0f);
+    HLine(l, r, t - kTitleH, 1.0f);
+    Text(kWhite, l + kPad, t - kTitleH / 2 - fontH / 2 + 1, "HARITA PLUGIN");
+    // Isaretleme acikken basliktaki nokta yanar
+    if (Drawings::GetMode() != Drawings::Mode::Pan) {
+        RectI dot = {r - kPad - 8, t - kTitleH / 2 + 4, r - kPad, t - kTitleH / 2 - 4};
+        Fill(dot, 0.0f, 0.75f, 1.0f, 1.0f);
+    }
+
+    Text(kGrey, l + kPad, ModeSectionY(t), "MOD");
+    Text(kGrey, l + kPad, ActionSectionY(t), "ISLEM");
+
+    // Butonlar
+    Button buttons[8];
+    int count = Layout(l, t, buttons);
+    for (int i = 0; i < count; ++i) {
+        const Button& btn = buttons[i];
+        bool active = IsActive(btn.action);
+        bool enabled = IsEnabled(btn.action);
+        bool hover = enabled && Contains(btn.rect, mx, my);
+
+        if (active) {
+            Fill(btn.rect, 0.0f, 0.50f, 0.72f, 1.0f);
+            Frame(btn.rect, 0.45f, 0.85f, 1.0f, 1.0f);
+        } else if (!enabled) {
+            Fill(btn.rect, 0.12f, 0.13f, 0.15f, 1.0f);
+            Frame(btn.rect, 0.20f, 0.22f, 0.25f, 1.0f);
+        } else {
+            if (hover) {
+                Fill(btn.rect, 0.26f, 0.29f, 0.35f, 1.0f);
+            } else {
+                Fill(btn.rect, 0.17f, 0.19f, 0.23f, 1.0f);
+            }
+            Frame(btn.rect, 0.33f, 0.36f, 0.42f, 1.0f);
+        }
+
+        int tw = TextWidth(btn.label);
+        int tx = (btn.rect.left + btn.rect.right) / 2 - tw / 2;
+        int ty = (btn.rect.top + btn.rect.bottom) / 2 - fontH / 2 + 1;
+        Text(enabled ? kWhite : kDim, tx, ty, btn.label);
+    }
+
+    // Durum
+    int y = StatusTop(t);
+    HLine(l + kPad, r - kPad, y + 6, 0.8f);
+    y -= kLineH;
+    const int valueX = l + kPad + 58;
+    char value[64];
+
+    Text(kGrey, l + kPad, y, "Mod");
+    Text(kWhite, valueX, y, Drawings::ModeName(Drawings::GetMode()));
+    y -= kLineH;
+
+    LatLon hover;
+    bool hasHover = MapLayer::GetHover(&hover);
+    Text(kGrey, l + kPad, y, "Enlem");
+    if (hasHover) {
+        std::snprintf(value, sizeof(value), "%.5f %c", std::fabs(hover.lat), hover.lat >= 0 ? 'N' : 'S');
+        Text(kWhite, valueX, y, value);
+    } else {
+        Text(kDim, valueX, y, "-");
+    }
+    y -= kLineH;
+    Text(kGrey, l + kPad, y, "Boylam");
+    if (hasHover) {
+        std::snprintf(value, sizeof(value), "%.5f %c", std::fabs(hover.lon), hover.lon >= 0 ? 'E' : 'W');
+        Text(kWhite, valueX, y, value);
+    } else {
+        Text(kDim, valueX, y, "-");
+    }
+    y -= kLineH;
+
+    Text(kGrey, l + kPad, y, "Cizim");
+    std::snprintf(value, sizeof(value), "%d", Drawings::ShapeCount());
+    Text(kWhite, valueX, y, value);
+    y -= kLineH;
+
+    Text(kCyanText, l + kPad, y, Hint());
+    y -= kLineH;
+
+    const char* warn = Overlay::StatusText();
+    if (warn && warn[0]) Text(kYellow, l + kPad, y, warn);
+}
+
+int OnClick(XPLMWindowID id, int x, int y, XPLMMouseStatus status, void*) {
+    if (status != xplm_MouseDown) return 1;
+    int l, t, r, b;
+    XPLMGetWindowGeometry(id, &l, &t, &r, &b);
+    Button buttons[8];
+    int count = Layout(l, t, buttons);
+    for (int i = 0; i < count; ++i) {
+        if (Contains(buttons[i].rect, x, y) && IsEnabled(buttons[i].action)) {
+            Perform(buttons[i].action);
+            break;
+        }
+    }
+    return 1;  // panelin ustundeki tiklamayi her zaman tuket
+}
+
+int OnRightClick(XPLMWindowID, int, int, XPLMMouseStatus, void*) { return 1; }
+int OnWheel(XPLMWindowID, int, int, int, int, void*) { return 1; }
+XPLMCursorStatus OnCursor(XPLMWindowID, int, int, void*) { return xplm_CursorArrow; }
+void OnKey(XPLMWindowID, char, XPLMKeyFlags, char, void*, int) {}
+
+}  // namespace
+
+void Create() {
+    if (g_window) return;
+    XPLMCreateWindow_t p;
+    std::memset(&p, 0, sizeof(p));
+    p.structSize = sizeof(p);
+    p.left = 50;
+    p.top = 50 + PanelHeight();
+    p.right = 50 + kWidth;
+    p.bottom = 50;
+    p.visible = 0;
+    p.drawWindowFunc = OnDraw;
+    p.handleMouseClickFunc = OnClick;
+    p.handleRightClickFunc = OnRightClick;
+    p.handleKeyFunc = OnKey;
+    p.handleCursorFunc = OnCursor;
+    p.handleMouseWheelFunc = OnWheel;
+    p.refcon = nullptr;
+    p.decorateAsFloatingWindow = xplm_WindowDecorationNone;  // kendimiz ciziyoruz
+    p.layer = xplm_WindowLayerFloatingWindows;
+    g_window = XPLMCreateWindowEx(&p);
+    g_visible = false;
+}
+
+void Destroy() {
+    if (g_window) XPLMDestroyWindow(g_window);
+    g_window = nullptr;
+}
+
+void SetVisible(bool visible) {
+    if (!g_window || visible == g_visible) return;
+    XPLMSetWindowIsVisible(g_window, visible ? 1 : 0);
+    g_visible = visible;
+}
+
+bool IsVisible() { return g_visible; }
+
+void SetRect(const RectI& r) {
+    if (!g_window || r == g_rect) return;
+    XPLMSetWindowGeometry(g_window, r.left, r.top, r.right, r.bottom);
+    g_rect = r;
+}
+
+int Width() { return kWidth; }
+int Height() { return PanelHeight(); }
+XPLMWindowID Id() { return g_window; }
+
+}  // namespace ButtonPanel
+
+==============================================================================
+ 4) src/Plugin.cpp
+==============================================================================
+
+[DEGISTIR] XPluginStart'in sonundaki:
+    Log("yuklendi (surum 0.2)");
+yerine:
+    Log("yuklendi (surum 0.3)");
+
+==============================================================================
+ 5) README.md (istege bagli)
+==============================================================================
+
+[DEGISTIR] "# Harita Plugin 0.2" -> "# Harita Plugin 0.3"
+[DEGISTIR] "yuklendi (surum 0.2)" -> "yuklendi (surum 0.3)"
+
+==============================================================================
+ KONTROL
+==============================================================================
+
+1. Derle:  cmake --build build --config Release
+2. build/HaritaPlugin klasorunu X-Plane 11/Resources/plugins/ altina kopyala.
+3. Log.txt'de "[HaritaPlugin] yuklendi (surum 0.3)" satirini gor.
+4. Haritayi ac. Beklenen:
+   - Panelin koyu zemini, buton kutulari ve secili modun mavi rengi gorunur.
+   - Noktalar beyaz kenarli mavi daire, uzerinde P1, P2...
+   - Bolgelerin ici yari saydam yesil.
+   - Bolge cizerken alan turuncu onizlenir, imlece kesikli cizgi gider.
+5. Dolu sekiller HALA gorunmuyorsa ekran goruntusu gonder.
+
