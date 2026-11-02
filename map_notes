@@ -1,0 +1,42 @@
+"XPLMMap" üzerine "XPLMCreateMapLayer" ile katman eklenerek bu katmana, Xplane gömülü 2 metodu ve OpenGL yardımıyla Harita gereksinimlerimiz Xplane dışına çıkmaya gerek kalmadan aşşağıda belirteceğim kısıtlar çerçevesinde çözülebilir.
+
+1) Xplane hazır layer üzeri çizim metotları sadece 2 tane var:
+	- "XPLMDrawMapLabel": Haritanın istenilen harita koordinatına yazı yazar.
+	- "XPLMDrawMapIconFromSheet": Bir pngden haritanın istenilen harita koordinatına bir işaretleme yapar.
+	- Bunları kullanırken ve XPLM üzerine OpenGL çizim yapılırken lat/lon koordinatları "XPLMMapProject" ile harita koordinatlarına dönüştürmek gerekiyor.
+
+2) Layer üzerine çizgi poligon çizilebilecek XPlanede hazir bir metot yok. Ancak layera OpenGL ile çizilebilir.
+
+3) Havalimanı navaids vs XPLMMapde zaten çiziliyor koordinat nokta bilgisi gerekirse veritabanı kullanımına gerek yok "XPLMNavigation" API'si kullanılabilir. (ör LTFM yazıp rota kurmak için kullanılabilir.)
+
+4) Harita üzeri çizim rota işaretlemelerinde vs ihtiyaç duyulacak ekran tıklaması XPlane haritası üzerinde algılanamıyor <a> (API Map penceresinde tıklama desteklemiyor). Bu yüzden poligon nokta çizimi için şu yöntemi öneriyorum:
+	- Öncelikle harita üzerine harita boyut ve konumunu takip eden transparan XPLM penceresi açılır. <b> (Standart pencerelerde tıklama yakalanabiliyor.)
+	- Callbackden gelen tıklamanın bulunduğu boxelin pixel dönüşümü yapılır (7. madde)
+	- Xplane'in haritasını çizerken kullandığı OpenGL matrisi'nin tersi alınır.
+	- Bu ters matris ile ekran imlec konumumu(pixel) harita koordinatına çevrilir.
+	- "XPLMMapUnproject" ile harita koordinatı lat/lon'a çevrilir.
+	- Elde edilen lat/lon ile yazdığımız OpenGL çizim fonksiyonları kullanılıp poligon, rota vs çizilebilir.
+5) 4. maddedeki <a*> kısıtı doğrultusunda önerilen <b*> çözüm adımı, yeni açılacak map üzeri pencere ile map penceresinin birebir boundlarının üst üste senkronize olmasını ve pencere taşıma işlemlerinde senkron hareket etmelerini gerektiriyor. 
+
+	- Ancak Haritanın ekranda nerde olduğu bilgisini veren herhangi bir API metodu bulunmuyor. 
+	- Bu sorun için xplane harita çizdirirken yazdığı tersini kullandığımız OpenGL matrisiyle bounds sınırları her framede dönüştürülüp kendi penceremizi buna göre "XPLMSetWindowGeometry" ile ayarlayıp tam denk getirmeyi öneriyorum.
+
+6) Tıklama penceresinin orderını "XPLMIsWindowInFront" ile kontrol edip arkada kaldığı frame hemen "XPLMBringWindowToFront" ile tekrar çizim için öne alınabilir.
+
+7) OpenGL piksel cinsinden çalışırken XPLM pencereleri boxel cinsiyle çalışıyor. Bu cins farkı UI ölçekleme %100 değilse birim farkı yaratıyor. Bu duruma da XPLM ile çalışılırken dikkat edilmeli.
+
+8) OpenGL çizimleri "XPLMMapProject" ile her framede tekrar hesaplandığından zoom ve pan için ekstra bir iş gerekmiyor.
+
+9) XPLMMap otomatik gösterdikleri: 
+ 	- apt.dat poligonları, nav çizimleri, IFR havayolları, FMS rotası, uçak, yaklaşmalar.
+
+10) XPLMMap otomatik yapılmayan ancak XPLM build-in metotlarıyla haritada doğrudan yapabılabilenler: 
+ 	- "XPLMDrawMapLabel" ile labeling, "XPLMDrawMapIconFromSheet" ile harita işaretlemeleri.
+
+11) XPLMMap üzerinde doğrudan yapılamayıp, XPLMMap penceresi üzerine standart XPLM penceresi bindirilip bu pencere aracılığıyla yapılabilenler: 
+	- Haritaya tıklama yoluyla rota, çizgi, poligon, bölge çizdirme alan işaretleme, KAŞIF tarzı sağ sol işaretleme buton panelleri vs ekleme.
+
+XPLMMap üzerine senkronize XPLM window açma çözümü yerine, alternatif olarak aşşağıdaki plan da uygulanabilir.
+
+1) Xplane harita zeminini .dsf dosyalarından kendisi çiziyor. Laminar'ın public DSFTool aracıyla aynı .dsf dosyalarını kendimiz zemin karolarını elde edebiliriz. 
+2) XPLMMap kullanmak yerine dsf tool ile kendi harita windowumuzu 0dan kendimiz çizersek <a*> zorluğu ve dolaylı olarak 5. maddedeki çözüm karmaşıklığı ortadan kalkar ve tek harita penceresiyle tüm gereksinimler sağlanabilir. 
