@@ -25,3 +25,869 @@ index 0000000..8118316
 +const int kPadding = 6;        // panel kenari ile icerik arasi
 +const int kHeaderHeight = 22;  // baslik (tutamak) cubugu
 +const int kToolHeight = 26;    // arac satiri
++const int kButtonHeight = 20;  // islem dugmeleri
++const int kGap = 4;
++const int kIconBox = 22;       // ikonun kapladigi kare
++const int kChevronWidth = 18;
++const int kMinWidth = 150;
++const char* const kTitle = "DRAW";
++
++const auto kTools = std::to_array<ToolbarAction>(
++    {ToolbarAction::ModePan, ToolbarAction::ModePoint, ToolbarAction::ModeRoute, ToolbarAction::ModeRegion});
++const auto kActions = std::to_array<ToolbarAction>(
++    {ToolbarAction::Finish, ToolbarAction::Undo, ToolbarAction::Clear});
++
++const Rgba kHeaderBg = {0.12f, 0.13f, 0.16f, 0.95f};
++const Rgba kToolActiveBg = {0.00f, 0.48f, 0.70f, 0.55f};
++const Rgba kHoverBg = {1.0f, 1.0f, 1.0f, 0.07f};
++
++}  // namespace
++
++bool ToolPalette::IsVisible() const
++{
++    return mVisible;
++}
++
++void ToolPalette::SetVisible(bool pVisible)
++{
++    mVisible = pVisible;
++}
++
++bool ToolPalette::IsCollapsed() const
++{
++    return mCollapsed;
++}
++
++void ToolPalette::SetCollapsed(bool pCollapsed)
++{
++    mCollapsed = pCollapsed;
++}
++
++int ToolPalette::OffsetRight() const
++{
++    return mOffsetRight;
++}
++
++int ToolPalette::OffsetTop() const
++{
++    return mOffsetTop;
++}
++
++void ToolPalette::SetOffset(int pRight, int pTop)
++{
++    mOffsetRight = std::max(pRight, 0);
++    mOffsetTop = std::max(pTop, 0);
++}
++
++void ToolPalette::MoveBy(int pDeltaX, int pDeltaY)
++{
++    // Saga kayinca sag kenara uzaklik azalir; yukari kayinca (y artar) ust kenara uzaklik azalir
++    SetOffset(mOffsetRight - pDeltaX, mOffsetTop - pDeltaY);
++}
++
++ToolbarAction ToolPalette::ActiveTool(const ToolbarState& pState)
++{
++    switch (pState.mMode)
++    {
++        case Drawings::Mode::Point:
++            return ToolbarAction::ModePoint;
++        case Drawings::Mode::Route:
++            return ToolbarAction::ModeRoute;
++        case Drawings::Mode::Region:
++            return ToolbarAction::ModeRegion;
++        case Drawings::Mode::Pan:
++            break;
++    }
++    return ToolbarAction::ModePan;
++}
++
++void ToolPalette::Layout(const RectI& pBounds, const ToolbarState& pState)
++{
++    mItems.clear();
++    // Genislik: islem dugmeleri yan yana sigsin
++    int tActionsWidth = 0;
++    for (ToolbarAction tAction : kActions)
++    {
++        tActionsWidth += Ui::ButtonWidth(LabelFor(tAction)) + kGap;
++    }
++    const int tWidth = std::max(kMinWidth, tActionsWidth - kGap + 2 * kPadding);
++    const int tToolCount = mCollapsed ? 1 : static_cast<int>(kTools.size());
++    int tHeight = kHeaderHeight + kPadding / 2 + tToolCount * kToolHeight + kPadding / 2;
++    if (!mCollapsed)
++    {
++        tHeight += kPadding + kButtonHeight + kPadding;
++    }
++
++    // Yer: sag ust koseye gore; alanin disina tasmasin (tasarsa uzaklik da duzeltilir)
++    const int tMaxRight = std::max(pBounds.Width() - tWidth, 0);
++    const int tMaxTop = std::max(pBounds.Height() - tHeight, 0);
++    mOffsetRight = std::clamp(mOffsetRight, 0, tMaxRight);
++    mOffsetTop = std::clamp(mOffsetTop, 0, tMaxTop);
++    mRect.mRight = pBounds.mRight - mOffsetRight;
++    mRect.mLeft = mRect.mRight - tWidth;
++    mRect.mTop = pBounds.mTop - mOffsetTop;
++    mRect.mBottom = mRect.mTop - tHeight;
++
++    mHeader = mRect;
++    mHeader.mBottom = mRect.mTop - kHeaderHeight;
++
++    int tY = mHeader.mBottom - kPadding / 2;
++    for (ToolbarAction tAction : kTools)
++    {
++        if (mCollapsed && tAction != ActiveTool(pState))
++        {
++            continue;
++        }
++        Item tItem;
++        tItem.mAction = tAction;
++        tItem.mIsTool = true;
++        tItem.mRect.mLeft = mRect.mLeft + kPadding / 2;
++        tItem.mRect.mRight = mRect.mRight - kPadding / 2;
++        tItem.mRect.mTop = tY;
++        tItem.mRect.mBottom = tY - kToolHeight;
++        mItems.push_back(tItem);
++        tY -= kToolHeight;
++    }
++    mSeparatorY = 0;
++    if (mCollapsed)
++    {
++        return;
++    }
++    tY -= kPadding / 2;
++    mSeparatorY = tY;
++    tY -= kPadding;
++    int tX = mRect.mLeft + kPadding;
++    for (ToolbarAction tAction : kActions)
++    {
++        Item tItem;
++        tItem.mAction = tAction;
++        tItem.mIsTool = false;
++        tItem.mRect.mLeft = tX;
++        tItem.mRect.mRight = tX + Ui::ButtonWidth(LabelFor(tAction));
++        tItem.mRect.mTop = tY;
++        tItem.mRect.mBottom = tY - kButtonHeight;
++        mItems.push_back(tItem);
++        tX = tItem.mRect.mRight + kGap;
++    }
++    // Dugmeleri panel genisligine yay: son dugme sag kenara dayansin
++    const int tSpare = (mRect.mRight - kPadding) - (tX - kGap);
++    if (tSpare > 0)
++    {
++        const int tCount = static_cast<int>(kActions.size());
++        int tShift = 0;
++        for (Item& tItem : mItems)
++        {
++            if (tItem.mIsTool)
++            {
++                continue;
++            }
++            const int tExtra = tSpare / tCount;
++            tItem.mRect.mLeft += tShift;
++            tShift += tExtra;
++            tItem.mRect.mRight += tShift;
++        }
++    }
++}
++
++RectI ToolPalette::ChevronRect() const
++{
++    RectI tRect = mHeader;
++    tRect.mLeft = mHeader.mRight - kChevronWidth - 2;
++    tRect.mRight = mHeader.mRight - 2;
++    return tRect;
++}
++
++bool ToolPalette::Contains(int pX, int pY) const
++{
++    return mVisible && mRect.Contains(pX, pY);
++}
++
++void ToolPalette::Draw(Gfx::Canvas& pCanvas, int pMouseX, int pMouseY, const ToolbarState& pState) const
++{
++    if (!mVisible)
++    {
++        return;
++    }
++    Ui::FillRect(pCanvas, mRect, Ui::kPanelBg);
++
++    // Baslik: tutamak noktalari, ad, katla/ac oku
++    Ui::FillRect(pCanvas, mHeader, kHeaderBg);
++    const bool tHeaderHover = mHeader.Contains(pMouseX, pMouseY);
++    Gfx::Mesh tGrip;
++    const float tGripX = static_cast<float>(mHeader.mLeft + 8);
++    const float tGripY = static_cast<float>(mHeader.mTop + mHeader.mBottom) * 0.5f;
++    for (int tRow = -1; tRow <= 1; ++tRow)
++    {
++        for (int tColumn = 0; tColumn < 2; ++tColumn)
++        {
++            const float tX = tGripX + tColumn * 4.0f;
++            const float tY = tGripY + tRow * 4.0f;
++            tGrip.AddRect({tX, tY + 1.5, tX + 1.5, tY}, tHeaderHover ? Ui::kTextGrey : Ui::kTextDim);
++        }
++    }
++    pCanvas.Draw(tGrip);
++    const int tTextY = (mHeader.mTop + mHeader.mBottom) / 2 - Ui::FontHeight() / 2 + 1;
++    Ui::Text(mHeader.mLeft + 20, tTextY, kTitle, Ui::kTextGrey);
++
++    const RectI tChevron = ChevronRect();
++    const bool tChevronHover = tChevron.Contains(pMouseX, pMouseY);
++    {
++        const float tX = static_cast<float>(tChevron.mLeft + tChevron.mRight) * 0.5f;
++        const float tY = static_cast<float>(tChevron.mTop + tChevron.mBottom) * 0.5f;
++        const Rgba& tColor = tChevronHover ? Ui::kTextWhite : Ui::kTextGrey;
++        Gfx::Mesh tArrow;
++        if (mCollapsed)
++        {
++            tArrow.AddLine({tX - 4.0f, tY + 2.0f}, {tX, tY - 2.0f}, 1.5f, tColor);  // v: ac
++            tArrow.AddLine({tX, tY - 2.0f}, {tX + 4.0f, tY + 2.0f}, 1.5f, tColor);
++        }
++        else
++        {
++            tArrow.AddLine({tX - 4.0f, tY - 2.0f}, {tX, tY + 2.0f}, 1.5f, tColor);  // ^: katla
++            tArrow.AddLine({tX, tY + 2.0f}, {tX + 4.0f, tY - 2.0f}, 1.5f, tColor);
++        }
++        pCanvas.Draw(tArrow);
++    }
++    Ui::Line(pCanvas, {static_cast<float>(mHeader.mLeft), mHeader.mBottom + 0.5f},
++             {static_cast<float>(mHeader.mRight), mHeader.mBottom + 0.5f}, 1.0f, Ui::kBorder);
++
++    for (const Item& tItem : mItems)
++    {
++        const bool tEnabled = IsEnabled(tItem.mAction, pState);
++        const bool tHover = tEnabled && tItem.mRect.Contains(pMouseX, pMouseY);
++        const bool tActive = IsActive(tItem.mAction, pState);
++        if (!tItem.mIsTool)
++        {
++            Ui::Button(pCanvas, tItem.mRect, LabelFor(tItem.mAction), false, tEnabled, tHover);
++            continue;
++        }
++        // Arac satiri: secili ise mavi zemin + solda vurgu cubugu
++        if (tActive)
++        {
++            Ui::FillRect(pCanvas, tItem.mRect, kToolActiveBg);
++            RectI tAccent = tItem.mRect;
++            tAccent.mRight = tAccent.mLeft + 3;
++            Ui::FillRect(pCanvas, tAccent, Ui::kButtonActiveBorder);
++        }
++        else if (tHover)
++        {
++            Ui::FillRect(pCanvas, tItem.mRect, kHoverBg);
++        }
++        const Rgba& tColor = tActive ? Ui::kTextWhite : Ui::kTextGrey;
++        const float tIconX = static_cast<float>(tItem.mRect.mLeft + 6 + kIconBox / 2);
++        const float tIconY = static_cast<float>(tItem.mRect.mTop + tItem.mRect.mBottom) * 0.5f;
++        DrawIcon(pCanvas, tItem.mAction, {tIconX, tIconY}, tColor);
++        const int tLabelY = (tItem.mRect.mTop + tItem.mRect.mBottom) / 2 - Ui::FontHeight() / 2 + 1;
++        Ui::Text(tItem.mRect.mLeft + 6 + kIconBox + 8, tLabelY, LabelFor(tItem.mAction),
++                 tActive || tHover ? Ui::kTextWhite : Ui::kTextGrey);
++    }
++
++    if (mSeparatorY != 0)
++    {
++        Ui::Line(pCanvas, {static_cast<float>(mRect.mLeft + kPadding), mSeparatorY + 0.5f},
++                 {static_cast<float>(mRect.mRight - kPadding), mSeparatorY + 0.5f}, 1.0f, Ui::kBorder);
++    }
++    Ui::FrameRect(pCanvas, mRect, Ui::kBorder);
++}
++
++void ToolPalette::DrawIcon(Gfx::Canvas& pCanvas, ToolbarAction pAction, const PointF& pCenter, const Rgba& pColor)
++{
++    // Sade, tek renkli vektor ikonlar (~14 boxel)
++    const float tX = pCenter.mX;
++    const float tY = pCenter.mY;
++    Gfx::Mesh tMesh;
++    switch (pAction)
++    {
++        case ToolbarAction::ModePan:
++        {
++            // Dort yonlu ok
++            tMesh.AddLine({tX - 5.0f, tY}, {tX + 5.0f, tY}, 1.5f, pColor);
++            tMesh.AddLine({tX, tY - 5.0f}, {tX, tY + 5.0f}, 1.5f, pColor);
++            tMesh.AddTriangle({tX + 7.0f, tY}, {tX + 4.0f, tY + 3.0f}, {tX + 4.0f, tY - 3.0f}, pColor);
++            tMesh.AddTriangle({tX - 7.0f, tY}, {tX - 4.0f, tY - 3.0f}, {tX - 4.0f, tY + 3.0f}, pColor);
++            tMesh.AddTriangle({tX, tY + 7.0f}, {tX - 3.0f, tY + 4.0f}, {tX + 3.0f, tY + 4.0f}, pColor);
++            tMesh.AddTriangle({tX, tY - 7.0f}, {tX + 3.0f, tY - 4.0f}, {tX - 3.0f, tY - 4.0f}, pColor);
++            break;
++        }
++        case ToolbarAction::ModePoint:
++        {
++            // Harita ignesi: halka + asagi sivri uc + ortada nokta
++            tMesh.AddRing({tX, tY + 2.0f}, 4.5f, 1.6f, pColor);
++            tMesh.AddTriangle({tX - 3.6f, tY - 0.6f}, {tX + 3.6f, tY - 0.6f}, {tX, tY - 7.0f}, pColor);
++            tMesh.AddDisc({tX, tY + 2.0f}, 1.5f, pColor);
++            break;
++        }
++        case ToolbarAction::ModeRoute:
++        {
++            // Kirik cizgi + dugumler
++            const std::vector<Gfx::Point> tPoints = {
++                {tX - 6.5f, tY - 4.5f}, {tX - 2.0f, tY + 3.5f}, {tX + 2.0f, tY - 2.0f}, {tX + 6.5f, tY + 5.0f}};
++            tMesh.AddPolyline(tPoints, false, 1.5f, pColor);
++            for (const Gfx::Point& tPoint : tPoints)
++            {
++                tMesh.AddDisc(tPoint, 2.0f, pColor);
++            }
++            break;
++        }
++        case ToolbarAction::ModeRegion:
++        {
++            // Yari saydam dolgulu besgen
++            tMesh.AddRegularPolygon({tX, tY}, 6.5f, 5, 90.0f, 1.5f, pColor);
++            break;
++        }
++        default:
++            return;
++    }
++    if (pAction == ToolbarAction::ModeRegion)
++    {
++        Gfx::Mesh tFill;
++        tFill.AddDisc({tX, tY - 0.5f}, 4.5f, WithAlpha(pColor, 0.30f));
++        pCanvas.Draw(tFill);
++    }
++    pCanvas.Draw(tMesh);
++}
++
++ToolPalette::Hit ToolPalette::HitTest(int pX, int pY, const ToolbarState& pState) const
++{
++    Hit tHit;
++    if (!Contains(pX, pY))
++    {
++        return tHit;
++    }
++    tHit.mInside = true;
++    if (mHeader.Contains(pX, pY))
++    {
++        if (ChevronRect().Contains(pX, pY))
++        {
++            tHit.mToggleCollapse = true;
++        }
++        else
++        {
++            tHit.mStartDrag = true;
++        }
++        return tHit;
++    }
++    for (const Item& tItem : mItems)
++    {
++        if (!tItem.mRect.Contains(pX, pY) || !IsEnabled(tItem.mAction, pState))
++        {
++            continue;
++        }
++        if (mCollapsed && tItem.mIsTool)
++        {
++            tHit.mToggleCollapse = true;  // katliyken secili araca tiklamak paneli acar
++        }
++        else
++        {
++            tHit.mAction = tItem.mAction;
++        }
++        return tHit;
++    }
++    return tHit;
++}
++
++const char* ToolPalette::LabelFor(ToolbarAction pAction)
++{
++    switch (pAction)
++    {
++        case ToolbarAction::ModePan:
++            return "Pan";
++        case ToolbarAction::ModePoint:
++            return "Point";
++        case ToolbarAction::ModeRoute:
++            return "Route";
++        case ToolbarAction::ModeRegion:
++            return "Region";
++        case ToolbarAction::Finish:
++            return "Finish";
++        case ToolbarAction::Undo:
++            return "Undo";
++        case ToolbarAction::Clear:
++            return "Clear";
++        default:
++            return "";
++    }
++}
++
++bool ToolPalette::IsActive(ToolbarAction pAction, const ToolbarState& pState)
++{
++    return pAction == ActiveTool(pState);
++}
++
++bool ToolPalette::IsEnabled(ToolbarAction pAction, const ToolbarState& pState)
++{
++    switch (pAction)
++    {
++        case ToolbarAction::Finish:
++            return pState.mCanFinish;
++        case ToolbarAction::Undo:
++        case ToolbarAction::Clear:
++            return pState.mCanUndo;
++        default:
++            return true;
++    }
++}
+diff --git a/src/ui/ToolPalette.h b/src/ui/ToolPalette.h
+new file mode 100644
+index 0000000..39dc6ef
+--- /dev/null
++++ b/src/ui/ToolPalette.h
+@@ -0,0 +1,92 @@
++// ToolPalette.h
++// Cizim araclari paleti: haritanin ustunde YUZEN, tasinabilir ve katlanabilir
++// kucuk bir panel (ust seritteki daginik Pan/Point/Route/Region/Finish/Undo/
++// Clear dugmelerinin yerine).
++//
++//   Acik:                         Katlanmis (secili aracin uzerine):
++//   +------------------------+    +------------------------+
++//   | :: DRAW             ^  |    | :: DRAW             v  |
++//   |------------------------|    | [ikon] Route           |
++//   | [ikon] Pan             |    +------------------------+
++//   | [ikon] Point           |
++//   |#[ikon] Route##########|   <- secili arac vurgulu
++//   | [ikon] Region          |
++//   |------------------------|
++//   | [Finish] [Undo] [Clear]|
++//   +------------------------+
++//
++// Baslik cubugundan (":: DRAW") tutup surukleyince panel tasinir; yeri
++// haritanin SAG UST kosesine gore saklanir (pencere boyutu degisince kenara
++// yapisik kalir). Ok (^ / v) paneli katlar/acar; katliyken secili araca
++// tiklamak da acar. Ust seritteki "Draw tools" dugmesi paneli gizler/gosterir.
++//
++// Panel sadece cizer ve tiklamanin neye denk geldigini soyler; ne yapilacagina
++// MapWindow karar verir (ToolbarAction ile ayni eylemler).
++#pragma once
++
++#include <vector>
++
++#include "Color.h"
++#include "ScreenMath.h"
++#include "ui/Toolbar.h"
++
++namespace Gfx
++{
++class Canvas;
++}
++
++class ToolPalette
++{
++public:
++    struct Hit
++    {
++        bool mInside = false;          // panelin ustunde mi
++        ToolbarAction mAction = ToolbarAction::None;
++        bool mStartDrag = false;       // baslik cubuguna basildi: surukleme basliyor
++        bool mToggleCollapse = false;  // ok: katla / ac
++    };
++
++    bool IsVisible() const;
++    void SetVisible(bool pVisible);
++    bool IsCollapsed() const;
++    void SetCollapsed(bool pCollapsed);
++
++    // Haritanin sag ust kosesine gore yer (boxel, >= 0); ayar dosyasi icin
++    int OffsetRight() const;
++    int OffsetTop() const;
++    void SetOffset(int pRight, int pTop);
++
++    // pBounds: panelin kalabilecegi alan (ust ve alt seritlerin arasi). Her cizimden once.
++    void Layout(const RectI& pBounds, const ToolbarState& pState);
++
++    void Draw(Gfx::Canvas& pCanvas, int pMouseX, int pMouseY, const ToolbarState& pState) const;
++    Hit HitTest(int pX, int pY, const ToolbarState& pState) const;
++    bool Contains(int pX, int pY) const;
++
++    // Surukleme: fare bu kadar kaydi (Layout bir sonraki karede alana sigdirir)
++    void MoveBy(int pDeltaX, int pDeltaY);
++
++private:
++    struct Item
++    {
++        ToolbarAction mAction;
++        RectI mRect;
++        bool mIsTool;  // true: ikonlu arac satiri, false: islem dugmesi
++    };
++
++    static const char* LabelFor(ToolbarAction pAction);
++    static bool IsActive(ToolbarAction pAction, const ToolbarState& pState);
++    static bool IsEnabled(ToolbarAction pAction, const ToolbarState& pState);
++    static ToolbarAction ActiveTool(const ToolbarState& pState);
++    static void DrawIcon(Gfx::Canvas& pCanvas, ToolbarAction pAction, const PointF& pCenter, const Rgba& pColor);
++    RectI ChevronRect() const;
++
++    bool mVisible = true;
++    bool mCollapsed = false;
++    int mOffsetRight = 8;
++    int mOffsetTop = 8;
++    RectI mRect;
++    RectI mHeader;
++    int mSeparatorY = 0;  // arac satirlari ile islem dugmeleri arasi cizgi (0: yok)
++    std::vector<Item> mItems;
++};
+diff --git a/src/ui/Toolbar.cpp b/src/ui/Toolbar.cpp
+index 3ce80a0..56ceb8e 100644
+--- a/src/ui/Toolbar.cpp
++++ b/src/ui/Toolbar.cpp
+@@ -10,13 +10,10 @@ const int kMargin = 4;      // serit kenari ile dugme arasi
+ const int kGap = 4;         // iki dugme arasi
+ const int kGroupGap = 14;   // dugme gruplari arasi
+ 
+-// Dugme gruplari (soldan saga). Cizim araclarinda mod ve islem dugmeleri
+-// arasina biraz bosluk konur (ToolbarAction::None = bosluk).
+-const std::vector<ToolbarAction> kGeneralGroup = {ToolbarAction::Layers, ToolbarAction::MapMode,
+-                                                  ToolbarAction::FollowAircraft, ToolbarAction::CenterAircraft};
+-const std::vector<ToolbarAction> kDrawingGroup = {
+-    ToolbarAction::ModePan, ToolbarAction::ModePoint, ToolbarAction::ModeRoute, ToolbarAction::ModeRegion,
+-    ToolbarAction::None,    ToolbarAction::Finish,    ToolbarAction::Undo,      ToolbarAction::Clear};
++// Dugme gruplari (soldan saga). ToolbarAction::None = gruplar arasi ayirici.
++const std::vector<ToolbarAction> kGeneralGroup = {
++    ToolbarAction::Layers,         ToolbarAction::MapMode, ToolbarAction::None, ToolbarAction::FollowAircraft,
++    ToolbarAction::CenterAircraft, ToolbarAction::None,    ToolbarAction::DrawTools};
+ const std::vector<ToolbarAction> kWindowGroup = {ToolbarAction::HideControls, ToolbarAction::PopOut};  // sagdan sola
+ 
+ }  // namespace
+@@ -39,7 +36,11 @@ int Toolbar::PlaceRow(const std::vector<ToolbarAction>& pActions, int pX, int pT
+     {
+         if (tAction == ToolbarAction::None)
+         {
+-            tX += pRightToLeft ? -kGroupGap : kGroupGap;
++            // Ayirici: boslugun ortasinda ince cizgi
++            const int tGapStart = tX - (pRightToLeft ? -kGap : kGap);
++            const int tGapEnd = tX + (pRightToLeft ? -kGroupGap : kGroupGap);
++            mDividers.push_back((tGapStart + tGapEnd) / 2);
++            tX = tGapEnd;
+             continue;
+         }
+         const char* tLabel = LabelFor(tAction, pState);
+@@ -69,9 +70,9 @@ int Toolbar::PlaceRow(const std::vector<ToolbarAction>& pActions, int pX, int pT
+ void Toolbar::Layout(const RectI& pArea, const ToolbarState& pState)
+ {
+     mItems.clear();
++    mDividers.clear();
+     const int tAvailable = pArea.Width() - 2 * kMargin;
+-    const int tNeeded = RowWidth(kGeneralGroup, pState) + kGroupGap + RowWidth(kDrawingGroup, pState) + kGroupGap +
+-                        RowWidth(kWindowGroup, pState);
++    const int tNeeded = RowWidth(kGeneralGroup, pState) + kGroupGap + RowWidth(kWindowGroup, pState);
+     const bool tTwoRows = tNeeded > tAvailable;
+ 
+     mStrip.mLeft = pArea.mLeft;
+@@ -79,16 +80,9 @@ void Toolbar::Layout(const RectI& pArea, const ToolbarState& pState)
+     mStrip.mTop = pArea.mTop;
+     mStrip.mBottom = pArea.mTop - (tTwoRows ? 2 * kRowHeight - kMargin : kRowHeight);
+ 
+-    const int tGeneralEnd = PlaceRow(kGeneralGroup, mStrip.mLeft + kMargin, mStrip.mTop, false, pState);
+-    PlaceRow(kWindowGroup, mStrip.mRight - kMargin, mStrip.mTop, true, pState);
+-    if (tTwoRows)
+-    {
+-        PlaceRow(kDrawingGroup, mStrip.mLeft + kMargin, mStrip.mTop - kRowHeight + kMargin, false, pState);
+-    }
+-    else
+-    {
+-        PlaceRow(kDrawingGroup, tGeneralEnd + kGroupGap, mStrip.mTop, false, pState);
+-    }
++    PlaceRow(kGeneralGroup, mStrip.mLeft + kMargin, mStrip.mTop, false, pState);
++    const int tWindowTop = tTwoRows ? mStrip.mTop - kRowHeight + kMargin : mStrip.mTop;
++    PlaceRow(kWindowGroup, mStrip.mRight - kMargin, tWindowTop, true, pState);
+ }
+ 
+ void Toolbar::Draw(Gfx::Canvas& pCanvas, int pMouseX, int pMouseY, const ToolbarState& pState) const
+@@ -97,6 +91,12 @@ void Toolbar::Draw(Gfx::Canvas& pCanvas, int pMouseX, int pMouseY, const Toolbar
+     Ui::Line(pCanvas, {static_cast<float>(mStrip.mLeft), mStrip.mBottom + 0.5f},
+              {static_cast<float>(mStrip.mRight), mStrip.mBottom + 0.5f}, 1.0f, Ui::kBorder);
+ 
++    for (int tX : mDividers)
++    {
++        const float tLineX = static_cast<float>(tX) + 0.5f;
++        Ui::Line(pCanvas, {tLineX, static_cast<float>(mStrip.mTop - 8)},
++                 {tLineX, static_cast<float>(mStrip.mTop - kRowHeight + 8)}, 1.0f, Ui::kBorder);
++    }
+     for (const Item& tItem : mItems)
+     {
+         const bool tEnabled = IsEnabled(tItem.mAction, pState);
+@@ -154,14 +154,8 @@ bool Toolbar::IsActive(ToolbarAction pAction, const ToolbarState& pState)
+             return pState.mModesOpen;
+         case ToolbarAction::FollowAircraft:
+             return pState.mFollowing;
+-        case ToolbarAction::ModePan:
+-            return pState.mMode == Drawings::Mode::Pan;
+-        case ToolbarAction::ModePoint:
+-            return pState.mMode == Drawings::Mode::Point;
+-        case ToolbarAction::ModeRoute:
+-            return pState.mMode == Drawings::Mode::Route;
+-        case ToolbarAction::ModeRegion:
+-            return pState.mMode == Drawings::Mode::Region;
++        case ToolbarAction::DrawTools:
++            return pState.mToolsOpen;
+         default:
+             return false;
+     }
+@@ -174,11 +168,6 @@ bool Toolbar::IsEnabled(ToolbarAction pAction, const ToolbarState& pState)
+         case ToolbarAction::FollowAircraft:
+         case ToolbarAction::CenterAircraft:
+             return pState.mHasAircraft;
+-        case ToolbarAction::Finish:
+-            return pState.mCanFinish;
+-        case ToolbarAction::Undo:
+-        case ToolbarAction::Clear:
+-            return pState.mCanUndo;
+         default:
+             return true;
+     }
+@@ -196,25 +185,13 @@ const char* Toolbar::LabelFor(ToolbarAction pAction, const ToolbarState& pState)
+             return "Follow aircraft";
+         case ToolbarAction::CenterAircraft:
+             return "Center on aircraft";
+-        case ToolbarAction::ModePan:
+-            return "Pan";
+-        case ToolbarAction::ModePoint:
+-            return "Point";
+-        case ToolbarAction::ModeRoute:
+-            return "Route";
+-        case ToolbarAction::ModeRegion:
+-            return "Region";
+-        case ToolbarAction::Finish:
+-            return "Finish";
+-        case ToolbarAction::Undo:
+-            return "Undo";
+-        case ToolbarAction::Clear:
+-            return "Clear";
++        case ToolbarAction::DrawTools:
++            return "Draw tools";
+         case ToolbarAction::PopOut:
+             return pState.mPoppedOut ? "Pop in" : "Pop out";
+         case ToolbarAction::HideControls:
+             return "Hide";
+-        case ToolbarAction::None:
++        default:
+             break;
+     }
+     return "";
+diff --git a/src/ui/Toolbar.h b/src/ui/Toolbar.h
+index 487f951..f8b6188 100644
+--- a/src/ui/Toolbar.h
++++ b/src/ui/Toolbar.h
+@@ -1,12 +1,13 @@
+ // Toolbar.h
+ // Haritanin ust kenarindaki ince, yari saydam arac seridi.
+ //
+-//   [Layers] [Map: VFR] [Follow aircraft] [Center on aircraft]   [Pan][Point][Route][Region]
+-//   [Finish][Undo][Clear]   ...   [Pop out] [Hide]      (genis pencerede hepsi tek satirda)
++//   [Layers] [Map: VFR] | [Follow aircraft] [Center on aircraft] | [Draw tools]   ...   [Pop out] [Hide]
+ //
+-// Pencere bu dugmelerin hepsine yetmeyecek kadar darsa serit iki satira
+-// cikar: ustte genel dugmeler, altta cizim araclari. Serit sadece cizer ve
+-// hangi dugmeye tiklandigini soyler; ne yapilacagina MapWindow karar verir.
++// Cizim araclari (Pan/Point/Route/Region, Finish/Undo/Clear) artik seritte
++// degil, yuzen ToolPalette panelinde; "Draw tools" o paneli gosterir/gizler.
++// Gruplar arasinda ince ayirici cizgi var. Pencere cok darsa pencere
++// dugmeleri ikinci satira iner. Serit sadece cizer ve hangi dugmeye
++// tiklandigini soyler; ne yapilacagina MapWindow karar verir.
+ #pragma once
+ 
+ #include <vector>
+@@ -26,7 +27,8 @@ enum class ToolbarAction
+     MapMode,         // harita modu listesini ac/kapat ("Map: VFR")
+     FollowAircraft,  // ucagi takip et (ac/kapat)
+     CenterAircraft,  // haritayi bir kez ucaga ortala
+-    ModePan,         // cizim araclari: gezin
++    DrawTools,       // cizim araclari paletini goster/gizle
++    ModePan,         // cizim araclari (ToolPalette): gezin
+     ModePoint,       //                  nokta
+     ModeRoute,       //                  rota
+     ModeRegion,      //                  bolge
+@@ -46,6 +48,7 @@ struct ToolbarState
+     bool mFollowing = false;
+     bool mHasAircraft = false;
+     bool mPoppedOut = false;
++    bool mToolsOpen = false;  // cizim araclari paleti gorunur
+     Drawings::Mode mMode = Drawings::Mode::Pan;
+     bool mCanFinish = false;  // yarim kalan cizim var
+     bool mCanUndo = false;    // geri alinacak bir sey var
+@@ -89,5 +92,6 @@ private:
+     static const char* LabelFor(ToolbarAction pAction, const ToolbarState& pState);
+ 
+     std::vector<Item> mItems;
++    std::vector<int> mDividers;  // gruplar arasi ince dikey cizgilerin x'i
+     RectI mStrip;
+ };
+diff --git a/tests/tests.cpp b/tests/tests.cpp
+index 491e9b5..acd7656 100644
+--- a/tests/tests.cpp
++++ b/tests/tests.cpp
+@@ -637,6 +637,48 @@ private:
+     std::string* mTrace;
+ };
+ 
++// Alt katmanli sahte katman
++class PartedLayer : public Layer
++{
++public:
++    PartedLayer()
++        : Layer("parted", "Parted", true)
++    {
++        AddSubLayer("one", "One");
++        AddSubLayer("two", "Two", false);
++    }
++
++    void Draw(const DrawContext& /*pContext*/) override
++    {
++    }
++};
++
++void TestSubLayers()
++{
++    LayerManager tLayers;
++    tLayers.Add(std::make_unique<PartedLayer>());
++    Layer& tLayer = *tLayers.At(0);
++    CHECK(tLayer.SubLayerCount() == 2 && tLayer.IsSubLayerVisible(0) && !tLayer.IsSubLayerVisible(1),
++          "alt katman varsayilanlari");
++    CHECK(tLayer.IsSubLayerVisible(7) && tLayer.VisibleSubLayerCount() == 1, "gecersiz indeks gorunur sayilir");
++    CHECK(LayerManager::SubLayerKey(tLayer, 1) == "parted.two", "alt katman anahtari");
++
++    const MapTheme& tScenery = ThemeFor(MapMode::Scenery);
++    Settings tSettings;
++    tLayer.SetSubLayerVisible(0, false);
++    tLayer.SetSubLayerVisible(1, true);
++    tLayers.SaveVisibility(tSettings, tScenery);
++    CHECK(!tSettings.GetBool("layers.scenery", "parted.one", true) &&
++              tSettings.GetBool("layers.scenery", "parted.two", false),
++          "alt katman kaydi");
++
++    Settings tEmpty;
++    tLayers.LoadVisibility(tEmpty, tScenery);
++    CHECK(tLayer.IsSubLayerVisible(0) && !tLayer.IsSubLayerVisible(1), "ayar yoksa alt katman varsayilani");
++    tLayers.LoadVisibility(tSettings, tScenery);
++    CHECK(!tLayer.IsSubLayerVisible(0) && tLayer.IsSubLayerVisible(1), "alt katman geri okunur");
++}
++
+ void TestLayerManager()
+ {
+     std::string tTrace;
+@@ -1795,10 +1837,11 @@ void TestTerrain()
+     std::vector<uint8_t> tWaterChunk;
+     std::vector<uint8_t> tForestChunk;
+     const int tSize = 64;
+-    tRaster.BuildDetailImage(tTriangles, 5 * TerrainTriangles::kChunksPerSide + 15, tSize, tPalette,
+-                             TerrainImageStyle(), &tWaterChunk);
+-    tRaster.BuildDetailImage(tTriangles, 5 * TerrainTriangles::kChunksPerSide + 16, tSize, tPalette,
+-                             TerrainImageStyle(), &tForestChunk);
++    const int tDetailChunks = TerrainTriangles::kChunksPerSide;
++    tRaster.BuildDetailImage(tTriangles, tDetailChunks, 5 * tDetailChunks + 15, tSize, tPalette, TerrainImageStyle(),
++                             &tWaterChunk);
++    tRaster.BuildDetailImage(tTriangles, tDetailChunks, 5 * tDetailChunks + 16, tSize, tPalette, TerrainImageStyle(),
++                             &tForestChunk);
+     bool tAllOpaque = true;
+     for (size_t tPixel = 0; tPixel < static_cast<size_t>(tSize) * tSize; ++tPixel)
+     {
+@@ -1816,8 +1859,31 @@ void TestTerrain()
+           "seviye 4 olculeri");
+     TerrainImageKeyHash tHash;
+     CHECK(tHash({29, 41, 4, 17, 0}) != tHash({29, 41, 3, 33, 0}) &&
+-              tHash({29, 41, 4, 1023, 3}) != tHash({29, 41, 4, 1023, 2}),
+-          "anahtar ozeti carpismaz");
++              tHash({29, 41, 4, 1023, 3}) != tHash({29, 41, 4, 1023, 2}) &&
++              tHash({29, 41, 5, 16383, 0}) != tHash({29, 41, 5, 16382, 0}) &&
++              tHash({29, 41, 5, 16383, 0}) != tHash({29, 42, 5, 16383, 0}),
++          "anahtar ozeti carpismaz (seviye 5 dahil)");
++
++    // Seviye 5: 4 kat ince parca. Sol ust ince parca (satir 20, sutun 60) seviye 4'teki
++    // (satir 5, sutun 15) parcanin sol ust ceyregi: ikisinde de ayni yer ayni renk.
++    CHECK(TerrainStore::ChunksPerSide(TerrainStore::kFineLevel) == 4 * TerrainTriangles::kChunksPerSide &&
++              TerrainStore::ImageSize(TerrainStore::kFineLevel) == 1024,
++          "seviye 5 olculeri");
++    std::vector<uint8_t> tFineChunk;
++    const int tFineChunks = TerrainStore::ChunksPerSide(TerrainStore::kFineLevel);
++    tRaster.BuildDetailImage(tTriangles, tFineChunks, 20 * tFineChunks + 60, tSize, tPalette, TerrainImageStyle(),
++                             &tFineChunk);
++    CHECK(tFineChunk.size() == tWaterChunk.size() && tFineChunk[3] == 255 && tFineChunk[0] == tWaterChunk[0] &&
++              tFineChunk[2] == tWaterChunk[2],
++          "ince parca ust parcanin ceyregiyle ayni");
++
++    // Saydam piksel rengi komsudan dolar, alfa 0 kalir
++    std::vector<uint8_t> tBleed = {0, 0, 0, 0, 10, 20, 30, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
++                                   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
++    TerrainRaster::BleedTransparent(3, &tBleed);
++    CHECK(tBleed[0] == 10 && tBleed[3] == 0 && tBleed[8] == 10 && tBleed[2 * 12 + 4 + 1] == 20 &&
++              tBleed[2 * 12 + 4 + 3] == 0 && tBleed[4 + 3] == 255,
++          "saydam piksel rengi komsudan");
+ 
+     // Onbellek: ayni anahtarla okunur, farkli anahtarla reddedilir
+     const std::string tPath = "map_test_tile.terrain";
+@@ -1994,6 +2060,7 @@ int main()
+     TestMesh();
+     TestSettings();
+     TestLayerManager();
++    TestSubLayers();
+     TestNavDatabase();
+     TestLabelPlacer();
+     TestMapViewBounds();
+diff --git a/tools/preview/PreviewMain.cpp b/tools/preview/PreviewMain.cpp
+index a66c60b..995d5b9 100644
+--- a/tools/preview/PreviewMain.cpp
++++ b/tools/preview/PreviewMain.cpp
+@@ -47,6 +47,7 @@
+ #include "tools/preview/XplmStubs.h"
+ #include "ui/LayerPanel.h"
+ #include "ui/StatusBar.h"
++#include "ui/ToolPalette.h"
+ #include "ui/Toolbar.h"
+ #include "ui/UiDraw.h"
+ 
+@@ -85,6 +86,7 @@ struct Options
+     std::vector<std::string> mHidden;  // --hide <katman kimligi> (birden fazla verilebilir)
+     MapMode mMode = MapMode::Scenery;  // --mode scenery|vfr|ifr_low|ifr_high
+     std::vector<std::string> mShown;   // --show <katman kimligi>: varsayilan kapali katmani ac
++    bool mPaletteCollapsed = false;          // --palette-collapsed: cizim paleti katlanmis
+     std::vector<std::string> mPanelGroups;  // --panel <grup>: katman panelini bu grup acik ciz
+     bool mPanel = false;
+     // --describe x,y: o noktadaki fare aciklamasini yazdir (resim pikseli, ust = 0)
+@@ -152,6 +154,10 @@ bool ParseOptions(int pArgc, char** pArgv, Options* pOut)
+         {
+             pOut->mShown.push_back(pArgv[++tIndex]);
+         }
++        else if (tArg == "--palette-collapsed")
++        {
++            pOut->mPaletteCollapsed = true;
++        }
+         else if (tArg == "--panel" && tHasValue)
+         {
+             pOut->mPanel = true;
+@@ -437,6 +443,7 @@ int main(int pArgc, char** pArgv)
+     tToolbarState.mMode = tDrawings.GetMode();
+     const std::string tModeLabel = std::string("Map: ") + tTheme.mName;
+     tToolbarState.mModeLabel = tModeLabel.c_str();
++    tToolbarState.mToolsOpen = true;
+     tToolbarState.mCanFinish = tDrawings.Current() != nullptr;
+     tToolbarState.mCanUndo = tDrawings.ShapeCount() > 0;
+     if (tOptions.mUi)
+@@ -474,15 +481,26 @@ int main(int pArgc, char** pArgv)
+     {
+         StatusBar tStatus;
+         tToolbar.Draw(tCanvas, -1, -1, tToolbarState);
++        // Cizim paleti: varsayilan yerinde (sag ust); --palette-collapsed ile katlanmis
++        ToolPalette tPalette;
++        tPalette.SetCollapsed(tOptions.mPaletteCollapsed);
++        RectI tPaletteBounds = tArea;
++        tPaletteBounds.mTop -= tToolbar.Height() + 4;
++        tPaletteBounds.mBottom += StatusBar::kHeight + 4;
++        tPaletteBounds.mLeft += 4;
++        tPaletteBounds.mRight -= 4;
++        tPalette.Layout(tPaletteBounds, tToolbarState);
++        tPalette.Draw(tCanvas, -1, -1, tToolbarState);
+         if (tOptions.mPanel)
+         {
+             LayerPanel tPanel;
+             tPanel.SetOpen(true);
+-            for (const std::string& tGroup : tOptions.mPanelGroups)
++            // "--panel Airports" grubu, "--panel layer:runways" katmanin alt listesini acar
++            for (const std::string& tKey : tOptions.mPanelGroups)
+             {
+-                tPanel.ToggleGroup(tGroup);
++                tPanel.ToggleExpanded(tKey.find(':') == std::string::npos ? "group:" + tKey : tKey);
+             }
+-            tPanel.Layout(tToolbar.ButtonRect(ToolbarAction::Layers), tLayers);
++            tPanel.Layout(tToolbar.ButtonRect(ToolbarAction::Layers), tArea.mBottom + StatusBar::kHeight + 4, tLayers);
+             tPanel.Draw(tCanvas, -1, -1, tLayers);
+         }
+         tStatus.Draw(tCanvas, tArea, tView, tView.BoxelToLatLon(tContext.mCursorX, tContext.mCursorY), "");
