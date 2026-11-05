@@ -1,42 +1,1035 @@
-"XPLMMap" üzerine "XPLMCreateMapLayer" ile katman eklenerek bu katmana, Xplane gömülü 2 metodu ve OpenGL yardımıyla Harita gereksinimlerimiz Xplane dışına çıkmaya gerek kalmadan aşşağıda belirteceğim kısıtlar çerçevesinde çözülebilir.
+PDF'e sadece açıklamaları koyacağım; düzeltme kodlarını sohbette adım adım vereceğim. İkinci düzeltme için zemin kodunu okuyorum.
+Kod rehberi PDF'i hazır (10 sayfa): kavramlar, veri kaynakları, hızlandırma yöntemleri ve nerede kullanıldıkları, veri saklama, thread'ler, tüm dosyaların grup grup açıklaması ve iki problemin nedeni.
+İki düzeltmenin kodunu da yazdım. Kendi deponun bir kopyasında uygulayıp derledim. Ne kadar doğrulandığı:
+Derleme: Plugin MinGW ile uyarısız derleniyor. MSVC ile derlemedim, bunu sen yapacaksın.
+Testler: 361 kontrolün hepsi geçiyor; 6'sı yeni.
+Mevcut zemin kodu: Mevcut zemin görüntülerinin eski kodla bayt bayt aynı çıktığını ayrıca kontrol ettim; yani mevcut zemin davranışı değişmedi.
+X-Plane'de henüz denenmedi.
+Elle yapmak yerine tek komutla uygulamak istersen, yama dosyasını proje köküne koyup git apply popout_terrain_fix.patch yaz. Elle yapacaksan adımlar aşağıda.
+Problem 1 — Pop-out çökmesi
+Fikir: VAO'yu bir kez değil, o anki OpenGL bağlamı için oluşturmak. Bağlam değişince (pop-out / pop-in) VAO yeniden kuruluyor. VBO, doku ve shader'lar bağlamlar arasında paylaşıldığı için onlara dokunmuyoruz.
+1.1 src/gfx/GlApi.h
+std::string DescribeContext(); satırının altına ekle:
+// --- OpenGL baglami (context) ---
+// Pencere pop-out yapilinca X-Plane onu AYRI bir OpenGL baglaminda cizer.
+// Baglamlar dokulari, buffer'lari ve shader'lari paylasir ama vertex array
+// (VAO) nesnelerini PAYLASMAZ: VAO'lar baglam basina olusturulmalidir.
+void* CurrentContext();           // o an etkin baglamin kimligi (Windows: HGLRC); yoksa nullptr
+void NoteContext();               // her pencere ciziminin basinda: baglam degistiyse nesli artirir
+unsigned int ContextGeneration(); // baglam her degistiginde bir artar (VAO onbellekleri bunu izler)
+GLboolean IsVertexArray(GLuint pArray);  // bu ad SU ANKI baglamda bir VAO mu
+GLboolean IsProgram(GLuint pProgram);    // bu ad su anki baglamda bir shader programi mi
+1.2 src/gfx/GlApi.cpp — beş ekleme
+a) using Uniform4fFn = ...; satırının altına:
+using IsVertexArrayFn = GLboolean(APIENTRY*)(GLuint);
+using IsProgramFn = GLboolean(APIENTRY*)(GLuint);
+b) struct Functions içinde, Uniform4fFn mUniform4f = nullptr; altına:
+    IsVertexArrayFn mIsVertexArray = nullptr;
+    IsProgramFn mIsProgram = nullptr;
+c) bool gLoaded = false; altına:
+void* gLastContext = nullptr;      // en son cizimin yapildigi baglam
+unsigned int gContextGeneration = 0;
+d) Load() içinde, LoadOne("glUniform4f", ...) altına:
+    LoadOne("glIsVertexArray", tF.mIsVertexArray, tMissing);
+    LoadOne("glIsProgram", tF.mIsProgram, tMissing);
+e) namespace Gl içinde, void GenBuffers(...) fonksiyonunun üstüne:
+void* CurrentContext()
+{
+#if IBM
+    return reinterpret_cast<void*>(wglGetCurrentContext());
+#else
+    return nullptr;
+#endif
+}
 
-1) Xplane hazır layer üzeri çizim metotları sadece 2 tane var:
-	- "XPLMDrawMapLabel": Haritanın istenilen harita koordinatına yazı yazar.
-	- "XPLMDrawMapIconFromSheet": Bir pngden haritanın istenilen harita koordinatına bir işaretleme yapar.
-	- Bunları kullanırken ve XPLM üzerine OpenGL çizim yapılırken lat/lon koordinatları "XPLMMapProject" ile harita koordinatlarına dönüştürmek gerekiyor.
+void NoteContext()
+{
+    void* tContext = CurrentContext();
+    if (tContext != gLastContext)
+    {
+        gLastContext = tContext;
+        ++gContextGeneration;  // pop-out / pop-in: eski VAO'lar bu baglamda gecersiz
+    }
+}
 
-2) Layer üzerine çizgi poligon çizilebilecek XPlanede hazir bir metot yok. Ancak layera OpenGL ile çizilebilir.
+unsigned int ContextGeneration()
+{
+    return gContextGeneration;
+}
 
-3) Havalimanı navaids vs XPLMMapde zaten çiziliyor koordinat nokta bilgisi gerekirse veritabanı kullanımına gerek yok "XPLMNavigation" API'si kullanılabilir. (ör LTFM yazıp rota kurmak için kullanılabilir.)
+GLboolean IsVertexArray(GLuint pArray)
+{
+    return gFunctions.mIsVertexArray(pArray);
+}
 
-4) Harita üzeri çizim rota işaretlemelerinde vs ihtiyaç duyulacak ekran tıklaması XPlane haritası üzerinde algılanamıyor <a> (API Map penceresinde tıklama desteklemiyor). Bu yüzden poligon nokta çizimi için şu yöntemi öneriyorum:
-	- Öncelikle harita üzerine harita boyut ve konumunu takip eden transparan XPLM penceresi açılır. <b> (Standart pencerelerde tıklama yakalanabiliyor.)
-	- Callbackden gelen tıklamanın bulunduğu boxelin pixel dönüşümü yapılır (7. madde)
-	- Xplane'in haritasını çizerken kullandığı OpenGL matrisi'nin tersi alınır.
-	- Bu ters matris ile ekran imlec konumumu(pixel) harita koordinatına çevrilir.
-	- "XPLMMapUnproject" ile harita koordinatı lat/lon'a çevrilir.
-	- Elde edilen lat/lon ile yazdığımız OpenGL çizim fonksiyonları kullanılıp poligon, rota vs çizilebilir.
-5) 4. maddedeki <a*> kısıtı doğrultusunda önerilen <b*> çözüm adımı, yeni açılacak map üzeri pencere ile map penceresinin birebir boundlarının üst üste senkronize olmasını ve pencere taşıma işlemlerinde senkron hareket etmelerini gerektiriyor. 
+GLboolean IsProgram(GLuint pProgram)
+{
+    return gFunctions.mIsProgram(pProgram);
+}
+1.3 Yeni dosya: src/gfx/ContextVertexArray.h
+// ContextVertexArray.h
+// OpenGL baglamina (context) bagli vertex array (VAO) tutucusu.
+//
+// Neden: pencere pop-out yapilinca X-Plane onu ayri bir OpenGL baglaminda
+// cizer. Vertex buffer, doku ve shader'lar baglamlar arasinda paylasilir ama
+// VAO'lar paylasilmaz. Ana baglamda olusturulmus bir VAO'yu pop-out
+// baglaminda baglamak gecersizdir; cizim rastgele bellek okur ve X-Plane
+// coker. Bu sinif VAO'yu su anki baglam icin hazirlar: baglam degistiyse
+// (Gl::ContextGeneration) yenisini olusturur ve duzenini pSetup ile kurar.
+#pragma once
 
-	- Ancak Haritanın ekranda nerde olduğu bilgisini veren herhangi bir API metodu bulunmuyor. 
-	- Bu sorun için xplane harita çizdirirken yazdığı tersini kullandığımız OpenGL matrisiyle bounds sınırları her framede dönüştürülüp kendi penceremizi buna göre "XPLMSetWindowGeometry" ile ayarlayıp tam denk getirmeyi öneriyorum.
+#include <functional>
 
-6) Tıklama penceresinin orderını "XPLMIsWindowInFront" ile kontrol edip arkada kaldığı frame hemen "XPLMBringWindowToFront" ile tekrar çizim için öne alınabilir.
+namespace Gfx
+{
 
-7) OpenGL piksel cinsinden çalışırken XPLM pencereleri boxel cinsiyle çalışıyor. Bu cins farkı UI ölçekleme %100 değilse birim farkı yaratıyor. Bu duruma da XPLM ile çalışılırken dikkat edilmeli.
+class ContextVertexArray
+{
+public:
+    ContextVertexArray() = default;
+    ~ContextVertexArray();
 
-8) OpenGL çizimleri "XPLMMapProject" ile her framede tekrar hesaplandığından zoom ve pan için ekstra bir iş gerekmiyor.
+    ContextVertexArray(ContextVertexArray&& pOther) noexcept;
+    ContextVertexArray& operator=(ContextVertexArray&& pOther) noexcept;
+    ContextVertexArray(const ContextVertexArray&) = delete;
+    ContextVertexArray& operator=(const ContextVertexArray&) = delete;
 
-9) XPLMMap otomatik gösterdikleri: 
- 	- apt.dat poligonları, nav çizimleri, IFR havayolları, FMS rotası, uçak, yaklaşmalar.
+    // Su anki baglam icin gecerli VAO'yu verir; gerekiyorsa olusturur. Yeni
+    // VAO olusturuldugunda o VAO bagliyken pSetup cagrilir (buffer'i baglayip
+    // koselerin duzenini tanimlar). Donuste VAO bagli kalir.
+    unsigned int Get(const std::function<void()>& pSetup);
 
-10) XPLMMap otomatik yapılmayan ancak XPLM build-in metotlarıyla haritada doğrudan yapabılabilenler: 
- 	- "XPLMDrawMapLabel" ile labeling, "XPLMDrawMapIconFromSheet" ile harita işaretlemeleri.
+    // Su anki baglamda olusturulmussa VAO'yu siler, degilse sadece unutur
+    // (olu bir baglamin adini silmeye calismak gecersizdir).
+    void Release();
 
-11) XPLMMap üzerinde doğrudan yapılamayıp, XPLMMap penceresi üzerine standart XPLM penceresi bindirilip bu pencere aracılığıyla yapılabilenler: 
-	- Haritaya tıklama yoluyla rota, çizgi, poligon, bölge çizdirme alan işaretleme, KAŞIF tarzı sağ sol işaretleme buton panelleri vs ekleme.
+private:
+    void* mContext = nullptr;
+    unsigned int mGeneration = 0;
+    unsigned int mArray = 0;
+};
 
-XPLMMap üzerine senkronize XPLM window açma çözümü yerine, alternatif olarak aşşağıdaki plan da uygulanabilir.
+}  // namespace Gfx
+1.4 Yeni dosya: src/gfx/ContextVertexArray.cpp
+// ContextVertexArray.cpp
+#include "gfx/ContextVertexArray.h"
 
-1) Xplane harita zeminini .dsf dosyalarından kendisi çiziyor. Laminar'ın public DSFTool aracıyla aynı .dsf dosyalarını kendimiz zemin karolarını elde edebiliriz. 
-2) XPLMMap kullanmak yerine dsf tool ile kendi harita windowumuzu 0dan kendimiz çizersek <a*> zorluğu ve dolaylı olarak 5. maddedeki çözüm karmaşıklığı ortadan kalkar ve tek harita penceresiyle tüm gereksinimler sağlanabilir. 
+#include "gfx/GlApi.h"
+
+namespace Gfx
+{
+
+ContextVertexArray::~ContextVertexArray()
+{
+    Release();
+}
+
+ContextVertexArray::ContextVertexArray(ContextVertexArray&& pOther) noexcept
+    : mContext(pOther.mContext)
+    , mGeneration(pOther.mGeneration)
+    , mArray(pOther.mArray)
+{
+    pOther.mContext = nullptr;
+    pOther.mArray = 0;
+}
+
+ContextVertexArray& ContextVertexArray::operator=(ContextVertexArray&& pOther) noexcept
+{
+    if (this != &pOther)
+    {
+        Release();
+        mContext = pOther.mContext;
+        mGeneration = pOther.mGeneration;
+        mArray = pOther.mArray;
+        pOther.mContext = nullptr;
+        pOther.mArray = 0;
+    }
+    return *this;
+}
+
+unsigned int ContextVertexArray::Get(const std::function<void()>& pSetup)
+{
+    void* tContext = Gl::CurrentContext();
+    if (mArray != 0 && mContext == tContext && mGeneration == Gl::ContextGeneration())
+    {
+        Gl::BindVertexArray(mArray);
+        return mArray;  // ayni baglam, arada baska baglama gecilmedi: gecerli
+    }
+    // Baglam degisti (pop-out / pop-in) ya da hic olusturulmadi
+    Release();
+    Gl::GenVertexArrays(1, &mArray);
+    Gl::BindVertexArray(mArray);
+    pSetup();
+    mContext = tContext;
+    mGeneration = Gl::ContextGeneration();
+    return mArray;
+}
+
+void ContextVertexArray::Release()
+{
+    // Sadece olusturuldugu baglam hala etkinse ve arada baglam degismediyse
+    // silinir. Nesil degistiyse ayni kimlik yeni (baska) bir baglama ait
+    // olabilir; o adi silmek X-Plane'in kendi VAO'sunu silebilir. O durumda
+    // sadece unutulur (pop-out basina birkac kucuk ad bosta kalir, zararsiz).
+    if (mArray != 0 && Gl::IsLoaded() && mContext == Gl::CurrentContext() &&
+        mGeneration == Gl::ContextGeneration())
+    {
+        Gl::DeleteVertexArrays(1, &mArray);
+    }
+    mArray = 0;
+    mContext = nullptr;
+}
+
+}  // namespace Gfx
+Neden "nesil" (generation) var? Pop-out penceresi kapanıp yeniden açılınca Windows yeni bağlama eski bağlamın kimlik numarasını tekrar verebilir. Sadece kimliğe bakarsak, ölü bağlamdan kalan VAO'yu "geçerli" sanırız. Bağlamın her değişiminde artan bir sayı bunu önlüyor.
+1.5 src/gfx/Canvas.h
+#include "gfx/Mesh.h" satırının üstüne #include "gfx/ContextVertexArray.h" ekle.
+void BeginFrame(); satırının altına:
+    // Bu karenin baglaminda shader'larimiz gorunuyor mu? X-Plane pop-out
+    // baglamini paylasimsiz acarsa false olur; o zaman hic cizim yapilmaz
+    // (cokmek yerine bos pencere + log).
+    bool IsContextUsable() const;
+private: içinde, void Release(); altına:
+    bool CanDraw() const;
+    void BindColorArray();    // renkli koselerin VAO'su (bu baglam icin)
+    void BindTextureArray();  // dokulu koselerin VAO'su (bu baglam icin)
+Üye değişkenlerden şu dört satırı:
+    unsigned int mColorArray = 0;
+    unsigned int mColorBuffer = 0;
+    unsigned int mTextureArray = 0;
+    unsigned int mTextureBuffer = 0;
+şununla değiştir:
+    bool mContextUsable = false;
+    ContextVertexArray mColorArray;  // vertex array (koselerin duzeni), baglam basina
+    unsigned int mColorBuffer = 0;   // vertex buffer (koseler), baglamlar arasi paylasilir
+    ContextVertexArray mTextureArray;
+    unsigned int mTextureBuffer = 0;
+1.6 src/gfx/Canvas.cpp
+a) Init(): shader'lar derlendikten sonraki kısım, yani BindingGuard tGuard; satırından Gl::UseProgram(mTextureProgram.mId); satırına kadar olan bölüm (VAO oluşturma ve VertexAttribPointer satırları) siliniyor. Yerine:
+    // Vertex buffer'lar burada (baglamlar arasi paylasilir). VAO'lar ise
+    // ilk cizimde, o anki baglam icin olusturulur (BindColorArray).
+    Gl::GenBuffers(1, &mColorBuffer);
+    Gl::GenBuffers(1, &mTextureBuffer);
+
+    BindingGuard tGuard;
+    Gl::UseProgram(mTextureProgram.mId);
+b) Release(): if (mColorBuffer != 0) bloğunu şununla değiştir:
+    if (mColorBuffer != 0)
+    {
+        Gl::DeleteBuffers(1, &mColorBuffer);
+        Gl::DeleteBuffers(1, &mTextureBuffer);
+        mColorBuffer = 0;
+        mTextureBuffer = 0;
+    }
+    mColorArray.Release();
+    mTextureArray.Release();
+c) BeginFrame(): Multiply(tProjection, tModelview, mMvp); satırının altına ekle, ve fonksiyonun hemen arkasına dört yeni fonksiyon koy:
+    // Pop-out penceresi ayri bir OpenGL baglamidir: degisimi not et (VAO'lar
+    // yeniden olusturulur) ve shader'larimizin bu baglamda gecerli oldugunu dogrula
+    mContextUsable = false;
+    if (mReady)
+    {
+        Gl::NoteContext();
+        mContextUsable = Gl::IsProgram(mColorProgram.mId) == GL_TRUE &&
+                         Gl::IsProgram(mTextureProgram.mId) == GL_TRUE;
+    }
+}
+
+bool Canvas::IsContextUsable() const
+{
+    return mContextUsable;
+}
+
+bool Canvas::CanDraw() const
+{
+    return mReady && mContextUsable;
+}
+
+void Canvas::BindColorArray()
+{
+    mColorArray.Get(
+        [this]()
+        {
+            // Renkli koseler: x, y (2 float) + renk (4 float)
+            Gl::BindBuffer(Gl::kArrayBuffer, mColorBuffer);
+            Gl::EnableVertexAttribArray(0);
+            Gl::VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(ColorVertex), offsetof(ColorVertex, mX));
+            Gl::EnableVertexAttribArray(1);
+            Gl::VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(ColorVertex),
+                                    offsetof(ColorVertex, mColor));
+        });
+}
+
+void Canvas::BindTextureArray()
+{
+    mTextureArray.Get(
+        [this]()
+        {
+            // Dokulu koseler: x, y + u, v
+            Gl::BindBuffer(Gl::kArrayBuffer, mTextureBuffer);
+            Gl::EnableVertexAttribArray(0);
+            Gl::VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(TexturedVertex), offsetof(TexturedVertex, mX));
+            Gl::EnableVertexAttribArray(1);
+            Gl::VertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(TexturedVertex),
+                                    offsetof(TexturedVertex, mU));
+        });
+}
+(Sondaki } eski BeginFrame'in kapanışı yerine geçiyor; eski kapanış parantezini sil.)
+d) Çizim fonksiyonlarında dört küçük değişiklik:
+Draw, DrawStatic ve DrawTextured'ın başındaki if (!mReady || ...) → if (!CanDraw() || ...)
+Draw içinde Gl::BindVertexArray(mColorArray); → BindColorArray();
+DrawTextured içinde Gl::BindVertexArray(mTextureArray); → BindTextureArray();
+DrawStatic içinde Gl::BindVertexArray(pMesh.VertexArray()); → pMesh.BindVertexArray();  // bu baglam icin (gerekirse olusturur)
+1.7 src/gfx/StaticMesh.h
+#include "gfx/Mesh.h" üstüne #include "gfx/ContextVertexArray.h" ekle.
+unsigned int VertexArray() const;  // Canvas icin satırını şununla değiştir:
+    // Canvas icin: koselerin VAO'sunu SU ANKI OpenGL baglaminda baglar.
+    // Pop-out penceresi ayri baglam oldugu icin VAO gerekirse yeniden olusur;
+    // koseler (vertex buffer) baglamlar arasi paylasildigi icin yeniden yuklenmez.
+    void BindVertexArray() const;
+unsigned int mArray = 0; → mutable ContextVertexArray mArray;  // baglam basina; cizerken tembel olusturulur
+1.8 src/gfx/StaticMesh.cpp
+#include <cstddef> altına #include <utility> ekle.
+Taşıma kurucusu ve taşıma atamasında mArray(pOther.mArray) → mArray(std::move(pOther.mArray)), mArray = pOther.mArray; → mArray = std::move(pOther.mArray);. Her ikisinde de pOther.mArray = 0; satırını sil.
+Upload() içinde // X-Plane'in bagli tuttugu vertex array... yorumundan fonksiyonun sonuna kadar olan bölümü şununla değiştir, ve hemen altına yeni fonksiyonu ekle:
+    // X-Plane'in bagli tuttugu buffer'i bozmamak icin kaydet. VAO burada
+    // OLUSTURULMAZ: cizim hangi baglamda olacaksa orada olusur (BindVertexArray).
+    GLint tOldBuffer = 0;
+    glGetIntegerv(Gl::kArrayBufferBinding, &tOldBuffer);
+    Gl::GenBuffers(1, &mBuffer);
+    Gl::BindBuffer(Gl::kArrayBuffer, mBuffer);
+    Gl::BufferData(Gl::kArrayBuffer, static_cast<GLsizeiptr>(pVertices.size() * sizeof(ColorVertex)),
+                   pVertices.data(), kStaticDraw);
+    Gl::BindBuffer(Gl::kArrayBuffer, static_cast<GLuint>(tOldBuffer));
+}
+
+void StaticMesh::BindVertexArray() const
+{
+    const unsigned int tBuffer = mBuffer;
+    mArray.Get(
+        [tBuffer]()
+        {
+            Gl::BindBuffer(Gl::kArrayBuffer, tBuffer);
+            Gl::EnableVertexAttribArray(0);
+            Gl::VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(ColorVertex), offsetof(ColorVertex, mX));
+            Gl::EnableVertexAttribArray(1);
+            Gl::VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(ColorVertex),
+                                    offsetof(ColorVertex, mColor));
+        });
+}
+unsigned int StaticMesh::VertexArray() const { ... } fonksiyonunu tamamen sil.
+Release() içini şöyle yap:
+    if (mBuffer != 0 && Gl::IsLoaded())
+    {
+        Gl::DeleteBuffers(1, &mBuffer);
+    }
+    mArray.Release();
+    mBuffer = 0;
+    mCount = 0;
+1.9 src/MapWindow.h ve src/MapWindow.cpp
+MapWindow.h, bool mCanvasChecked = false; altına:
+    bool mContextWarned = false;  // pop-out baglaminda shader yok uyarisi bir kez loglandi
+MapWindow.cpp, OnDraw() içinde mCanvas.BeginFrame(); satırının hemen altına:
+    if (!mCanvas.IsContextUsable())
+    {
+        // Pop-out penceresi shader'larimizi paylasmayan bir baglamda: cizim
+        // yapilirsa gecersiz nesneler kullanilir. Cizme, nedenini yaz.
+        if (!mContextWarned)
+        {
+            Log("ERROR: this OpenGL context does not share the map's shaders (popped out = {})",
+                XPLMWindowIsPoppedOut(mWindow) != 0);
+            mContextWarned = true;
+        }
+        Ui::Text(mArea.mLeft + 10, mArea.mTop - 30, "Map cannot draw in this window, use Pop in", Ui::kTextYellow);
+        return;
+    }
+Bu bir güvenlik ağı: X-Plane pop-out bağlamını paylaşımsız açarsa çökme yerine pencerede bir uyarı çıkar ve log'a yazılır.
+1.10 CMakeLists.txt
+PLUGIN_SOURCES içinde src/gfx/Canvas.cpp altına src/gfx/ContextVertexArray.cpp ekle.
+Test: Haritayı aç → Pop out → kaydır, zoom yap, havalimanı yüzeylerini gör → Pop in → tekrar Pop out. Çökme olmamalı. Log'da does not share the map's shaders satırı çıkarsa bana gönder.
+Problem 2 — Yakın zoom'da pikselleşme
+Fikir: Yeni bir seviye 4. Derece başına 8000 ekran pikselinden yakında, zemin ekrana giren 1/32°'lik parçalar hâlinde raster'dan değil, doğrudan DSF üçgenlerinden 1024 piksele boyanıyor. Bu yaklaşık 3,4 m/piksel, bugünküne göre 8 kat keskin; kenarlar her parçada yeniden çiziliyor. Kabartma ve renk kuralı aynı. Mevcut zemin kodu (önbellek, renkler, modlar) değişmiyor.
+2.1 Yeni dosya: src/data/TerrainTriangles.h
+// TerrainTriangles.h
+// Yakin zoom icin bir 1x1 derece karonun temel arazi ucgenleri, hafif bicimde.
+// X-Plane'e bagimli DEGIL; arka plan thread'inde doldurulur.
+//
+// Neden: sinif raster'i (TerrainRaster) derece basina 4096 piksel; enlem
+// 47'de ~27 m x 18 m. Yaklasinca her raster pikseli ekranda bir blok olur.
+// X-Plane'in haritasi ise ucgenleri vektor olarak cizdigi icin keskin kalir.
+// Burada ucgenler saklanir ve yakin zoom'da ekrandaki kucuk parcalar
+// (1/32 derece) dogrudan ucgenlerden, yuksek cozunurlukte boyanir
+// (TerrainRaster::BuildDetailImage).
+//
+// Bellek: ucgen basina ~29 bayt (6 float + 1 sinif + parca indeksi);
+// 1 milyon ucgenlik bir karo ~30 MB. TerrainStore en fazla 2 karo tutar.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "data/TerrainClasses.h"
+
+class TerrainTriangles
+{
+public:
+    static const int kChunksPerSide = 32;  // parca = 1/32 derece (~3,5 km enlem)
+
+    // Karoyu bosaltir; pWest/pSouth: guney-bati kose
+    void Reset(int pWest, int pSouth);
+
+    int West() const;
+    int South() const;
+
+    // Ucgeni ekler ve kapsayan kutusunun degdigi her parcaya kaydeder
+    void Add(const double pLon[3], const double pLat[3], TerrainClass pClass);
+
+    size_t TriangleCount() const;
+    size_t MemoryBytes() const;
+
+    // pChunk: satir * kChunksPerSide + sutun (satir 0 = KUZEY, sutun 0 = BATI)
+    const std::vector<uint32_t>& TrianglesIn(int pChunk) const;
+
+    // pIndex. ucgenin kose koordinatlari: karonun bati/guney kosesine gore derece
+    void Corners(uint32_t pIndex, double pLon[3], double pLat[3]) const;
+    TerrainClass ClassOf(uint32_t pIndex) const;
+
+private:
+    int mWest = 0;
+    int mSouth = 0;
+    std::vector<float> mCoords;     // ucgen basina 6 float: (dlon, dlat) x 3
+    std::vector<uint8_t> mClasses;  // ucgen basina sinif
+    std::vector<std::vector<uint32_t>> mChunks;  // kChunksPerSide^2 liste
+};
+2.2 Yeni dosya: src/data/TerrainTriangles.cpp
+// TerrainTriangles.cpp
+#include "data/TerrainTriangles.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+
+int ClampChunk(int pValue)
+{
+    return std::min(std::max(pValue, 0), TerrainTriangles::kChunksPerSide - 1);
+}
+
+}  // namespace
+
+void TerrainTriangles::Reset(int pWest, int pSouth)
+{
+    mWest = pWest;
+    mSouth = pSouth;
+    mCoords.clear();
+    mClasses.clear();
+    mChunks.assign(static_cast<size_t>(kChunksPerSide) * kChunksPerSide, {});
+}
+
+int TerrainTriangles::West() const
+{
+    return mWest;
+}
+
+int TerrainTriangles::South() const
+{
+    return mSouth;
+}
+
+void TerrainTriangles::Add(const double pLon[3], const double pLat[3], TerrainClass pClass)
+{
+    const uint32_t tIndex = static_cast<uint32_t>(mClasses.size());
+    double tMinX = 1e9;
+    double tMaxX = -1e9;
+    double tMinRow = 1e9;
+    double tMaxRow = -1e9;
+    for (int tCorner = 0; tCorner < 3; ++tCorner)
+    {
+        // float: karo icinde 1e-7 derece (~1 cm) hassasiyet yeterli
+        const double tDLon = pLon[tCorner] - mWest;
+        const double tDLat = pLat[tCorner] - mSouth;
+        mCoords.push_back(static_cast<float>(tDLon));
+        mCoords.push_back(static_cast<float>(tDLat));
+        tMinX = std::min(tMinX, tDLon);
+        tMaxX = std::max(tMaxX, tDLon);
+        tMinRow = std::min(tMinRow, 1.0 - tDLat);  // satir 0 = kuzey
+        tMaxRow = std::max(tMaxRow, 1.0 - tDLat);
+    }
+    mClasses.push_back(static_cast<uint8_t>(pClass));
+
+    const int tFirstColumn = ClampChunk(static_cast<int>(std::floor(tMinX * kChunksPerSide)));
+    const int tLastColumn = ClampChunk(static_cast<int>(std::floor(tMaxX * kChunksPerSide)));
+    const int tFirstRow = ClampChunk(static_cast<int>(std::floor(tMinRow * kChunksPerSide)));
+    const int tLastRow = ClampChunk(static_cast<int>(std::floor(tMaxRow * kChunksPerSide)));
+    for (int tRow = tFirstRow; tRow <= tLastRow; ++tRow)
+    {
+        for (int tColumn = tFirstColumn; tColumn <= tLastColumn; ++tColumn)
+        {
+            mChunks[static_cast<size_t>(tRow) * kChunksPerSide + tColumn].push_back(tIndex);
+        }
+    }
+}
+
+size_t TerrainTriangles::TriangleCount() const
+{
+    return mClasses.size();
+}
+
+size_t TerrainTriangles::MemoryBytes() const
+{
+    size_t tBytes = mCoords.capacity() * sizeof(float) + mClasses.capacity();
+    for (const std::vector<uint32_t>& tChunk : mChunks)
+    {
+        tBytes += tChunk.capacity() * sizeof(uint32_t);
+    }
+    return tBytes;
+}
+
+const std::vector<uint32_t>& TerrainTriangles::TrianglesIn(int pChunk) const
+{
+    return mChunks[static_cast<size_t>(pChunk)];
+}
+
+void TerrainTriangles::Corners(uint32_t pIndex, double pLon[3], double pLat[3]) const
+{
+    const float* tCoords = mCoords.data() + static_cast<size_t>(pIndex) * 6;
+    for (int tCorner = 0; tCorner < 3; ++tCorner)
+    {
+        pLon[tCorner] = tCoords[tCorner * 2];
+        pLat[tCorner] = tCoords[tCorner * 2 + 1];
+    }
+}
+
+TerrainClass TerrainTriangles::ClassOf(uint32_t pIndex) const
+{
+    return static_cast<TerrainClass>(mClasses[pIndex]);
+}
+2.3 src/data/TerrainRaster.h
+struct DsfRaster; altına class TerrainTriangles; ekle.
+BuildImage(...) bildiriminin altına:
+    // Yakin zoom: karonun pChunk. parcasini (1/32 derece, satir 0 = kuzey)
+    // raster'dan degil DOGRUDAN DSF ucgenlerinden pOutSize x pOutSize boyar.
+    // Golge ve rakim bu raster'dan alinir; renkler BuildImage ile ayni kural.
+    void BuildDetailImage(const TerrainTriangles& pTriangles, int pChunk, int pOutSize,
+                          const TerrainPalette& pPalette, const TerrainImageStyle& pStyle,
+                          std::vector<uint8_t>* pRgba) const;
+private: içinde ShadeAt bildiriminin altına:
+    // Bir goruntu pikselinin son rengi. pR/pG/pB: sinif renklerinin toplami
+    // (pCovered ornek), pLand: kara ornegi sayisi, pSamples: toplam ornek,
+    // pU/pV: pikselin karodaki yeri (0..1, v = 0 kuzey).
+    void FinishPixel(double pR, double pG, double pB, int pCovered, int pLand, int pSamples, double pU, double pV,
+                     const TerrainPalette& pPalette, const TerrainImageStyle& pStyle, uint8_t* pPixel) const;
+2.4 src/data/TerrainRaster.cpp
+a) #include "data/DsfReader.h" altına #include "data/TerrainTriangles.h" ekle.
+b) Dosyanın başındaki isimsiz namespace içinde, ReadU32 fonksiyonunun altına ortak boyama yardımcısını ekle. Bu, eski FillTriangle'ın gövdesiyle aynı; sadece boyutu parametre alıyor:
+// Piksel koordinatli ucgeni pCells'e (pSize x pSize) boyar: merkezi ucgenin
+// icinde kalan pikseller pValue olur. Sinif raster'i ve yakin zoom parcalari
+// ayni kurali kullanir.
+void FillCells(std::vector<uint8_t>& pCells, int pSize, const double pX[3], const double pY[3], uint8_t pValue)
+{
+    // Isaretli alan: yonu (saat yonu / tersi) ne olursa olsun ayni testle doldurmak icin
+    const double tArea = (pX[1] - pX[0]) * (pY[2] - pY[0]) - (pX[2] - pX[0]) * (pY[1] - pY[0]);
+    if (std::fabs(tArea) < 1e-12)
+    {
+        return;
+    }
+    const double tSign = tArea > 0 ? 1.0 : -1.0;
+
+    const int tMinX = ClampInt(static_cast<int>(std::floor(std::min({pX[0], pX[1], pX[2]}))), 0, pSize - 1);
+    const int tMaxX = ClampInt(static_cast<int>(std::ceil(std::max({pX[0], pX[1], pX[2]}))), 0, pSize - 1);
+    const int tMinY = ClampInt(static_cast<int>(std::floor(std::min({pY[0], pY[1], pY[2]}))), 0, pSize - 1);
+    const int tMaxY = ClampInt(static_cast<int>(std::ceil(std::max({pY[0], pY[1], pY[2]}))), 0, pSize - 1);
+
+    for (int tRow = tMinY; tRow <= tMaxY; ++tRow)
+    {
+        const double tPy = tRow + 0.5;
+        for (int tColumn = tMinX; tColumn <= tMaxX; ++tColumn)
+        {
+            const double tPx = tColumn + 0.5;
+            // Uc kenarin hepsinin ayni tarafindaysa nokta icerdedir (kenar fonksiyonlari)
+            const double tE0 = ((pX[1] - pX[0]) * (tPy - pY[0]) - (pY[1] - pY[0]) * (tPx - pX[0])) * tSign;
+            const double tE1 = ((pX[2] - pX[1]) * (tPy - pY[1]) - (pY[2] - pY[1]) * (tPx - pX[1])) * tSign;
+            const double tE2 = ((pX[0] - pX[2]) * (tPy - pY[2]) - (pY[0] - pY[2]) * (tPx - pX[2])) * tSign;
+            if (tE0 >= 0 && tE1 >= 0 && tE2 >= 0)
+            {
+                pCells[static_cast<size_t>(tRow) * pSize + tColumn] = pValue;
+            }
+        }
+    }
+}
+c) FillTriangle fonksiyonunun tamamını şununla değiştir:
+void TerrainRaster::FillTriangle(const double pLon[3], const double pLat[3], TerrainClass pClass)
+{
+    // Piksel koordinati: x = (boylam - bati) * kSize, y = (kuzey - enlem) * kSize
+    double tX[3];
+    double tY[3];
+    for (int tCorner = 0; tCorner < 3; ++tCorner)
+    {
+        tX[tCorner] = (pLon[tCorner] - mWest) * kSize;
+        tY[tCorner] = (mSouth + 1 - pLat[tCorner]) * kSize;
+    }
+    FillCells(mClasses, kSize, tX, tY, static_cast<uint8_t>(pClass));
+}
+d) BuildImage fonksiyonunun tamamını aşağıdaki üç fonksiyonla değiştir. Renk hesabı FinishPixel'e taşındı; BuildImage'in çıktısı eskisiyle bayt bayt aynı.
+void TerrainRaster::BuildImage(int pX0, int pY0, int pX1, int pY1, int pOutSize, const TerrainPalette& pPalette,
+                               const TerrainImageStyle& pStyle, std::vector<uint8_t>* pRgba) const
+{
+    pRgba->assign(static_cast<size_t>(pOutSize) * pOutSize * 4, 0);
+    const double tBlockX = static_cast<double>(pX1 - pX0) / pOutSize;
+    const double tBlockY = static_cast<double>(pY1 - pY0) / pOutSize;
+    const int tSamplesX = std::max(1, std::min(kMaxSamplesPerAxis, static_cast<int>(tBlockX)));
+    const int tSamplesY = std::max(1, std::min(kMaxSamplesPerAxis, static_cast<int>(tBlockY)));
+
+    for (int tRow = 0; tRow < pOutSize; ++tRow)
+    {
+        for (int tColumn = 0; tColumn < pOutSize; ++tColumn)
+        {
+            double tR = 0.0;
+            double tG = 0.0;
+            double tB = 0.0;
+            int tCovered = 0;
+            int tLand = 0;
+            for (int tSampleY = 0; tSampleY < tSamplesY; ++tSampleY)
+            {
+                const int tY = ClampInt(pY0 + static_cast<int>((tRow + (tSampleY + 0.5) / tSamplesY) * tBlockY), 0,
+                                        kSize - 1);
+                for (int tSampleX = 0; tSampleX < tSamplesX; ++tSampleX)
+                {
+                    const int tX = ClampInt(
+                        pX0 + static_cast<int>((tColumn + (tSampleX + 0.5) / tSamplesX) * tBlockX), 0, kSize - 1);
+                    const TerrainClass tClass = ClassAt(tX, tY);
+                    if (tClass == TerrainClass::None)
+                    {
+                        continue;
+                    }
+                    ++tCovered;
+                    if (tClass != TerrainClass::Water)
+                    {
+                        ++tLand;
+                    }
+                    const TerrainColor& tColor = pPalette.ColorOf(tClass);
+                    tR += tColor.mR;
+                    tG += tColor.mG;
+                    tB += tColor.mB;
+                }
+            }
+            const double tU = (pX0 + (tColumn + 0.5) * tBlockX) / kSize;
+            const double tV = (pY0 + (tRow + 0.5) * tBlockY) / kSize;
+            uint8_t* tPixel = pRgba->data() + (static_cast<size_t>(tRow) * pOutSize + tColumn) * 4;
+            FinishPixel(tR, tG, tB, tCovered, tLand, tSamplesX * tSamplesY, tU, tV, pPalette, pStyle, tPixel);
+        }
+    }
+}
+
+void TerrainRaster::BuildDetailImage(const TerrainTriangles& pTriangles, int pChunk, int pOutSize,
+                                     const TerrainPalette& pPalette, const TerrainImageStyle& pStyle,
+                                     std::vector<uint8_t>* pRgba) const
+{
+    const int tChunks = TerrainTriangles::kChunksPerSide;
+    const int tChunkColumn = pChunk % tChunks;
+    const int tChunkRow = pChunk / tChunks;
+
+    // 1) Parcanin siniflarini ucgenlerden boya (piksel basina 1 sinif)
+    std::vector<uint8_t> tCells(static_cast<size_t>(pOutSize) * pOutSize, static_cast<uint8_t>(TerrainClass::None));
+    for (const uint32_t tIndex : pTriangles.TrianglesIn(pChunk))
+    {
+        double tLon[3];
+        double tLat[3];
+        pTriangles.Corners(tIndex, tLon, tLat);  // karonun kosesine gore derece
+        double tX[3];
+        double tY[3];
+        for (int tCorner = 0; tCorner < 3; ++tCorner)
+        {
+            tX[tCorner] = (tLon[tCorner] * tChunks - tChunkColumn) * pOutSize;
+            tY[tCorner] = ((1.0 - tLat[tCorner]) * tChunks - tChunkRow) * pOutSize;
+        }
+        FillCells(tCells, pOutSize, tX, tY, static_cast<uint8_t>(pTriangles.ClassOf(tIndex)));
+    }
+
+    // 2) Renk: BuildImage ile ayni kural (golge / rakim bu raster'dan)
+    pRgba->assign(static_cast<size_t>(pOutSize) * pOutSize * 4, 0);
+    for (int tRow = 0; tRow < pOutSize; ++tRow)
+    {
+        for (int tColumn = 0; tColumn < pOutSize; ++tColumn)
+        {
+            const size_t tCell = static_cast<size_t>(tRow) * pOutSize + tColumn;
+            const TerrainClass tClass = static_cast<TerrainClass>(tCells[tCell]);
+            if (tClass == TerrainClass::None)
+            {
+                continue;  // saydam: alttaki kaba seviye gorunur
+            }
+            const TerrainColor& tColor = pPalette.ColorOf(tClass);
+            const double tU = (tChunkColumn + (tColumn + 0.5) / pOutSize) / tChunks;
+            const double tV = (tChunkRow + (tRow + 0.5) / pOutSize) / tChunks;
+            uint8_t* tPixel = pRgba->data() + (static_cast<size_t>(tRow) * pOutSize + tColumn) * 4;
+            FinishPixel(tColor.mR, tColor.mG, tColor.mB, 1, tClass == TerrainClass::Water ? 0 : 1, 1, tU, tV,
+                        pPalette, pStyle, tPixel);
+        }
+    }
+}
+
+void TerrainRaster::FinishPixel(double pR, double pG, double pB, int pCovered, int pLand, int pSamples, double pU,
+                                double pV, const TerrainPalette& pPalette, const TerrainImageStyle& pStyle,
+                                uint8_t* pPixel) const
+{
+    if (pCovered == 0)
+    {
+        return;  // saydam (pPixel zaten 0)
+    }
+    const double tStrength = pStyle.mStyle == TerrainStyle::LandWater ? 0.0 : pPalette.ShadingStrength();
+    const double tFlatLight = std::sin(kSunAltitudeDeg * kPi / 180.0);  // duz arazinin isigi
+    double tR = pR;
+    double tG = pG;
+    double tB = pB;
+    if (pStyle.mStyle != TerrainStyle::Classes)
+    {
+        // Kara rengi (rakim rampasi veya duz) ve su rengi, kara oraninda karistirilir
+        TerrainColor tLandColor = pStyle.mLand;
+        if (pStyle.mStyle == TerrainStyle::Elevation && pLand > 0)
+        {
+            tLandColor = ElevationColor(ElevationAt(pU, pV));
+        }
+        const int tWater = pCovered - pLand;
+        tR = static_cast<double>(tLandColor.mR) * pLand + static_cast<double>(pStyle.mWater.mR) * tWater;
+        tG = static_cast<double>(tLandColor.mG) * pLand + static_cast<double>(pStyle.mWater.mG) * tWater;
+        tB = static_cast<double>(tLandColor.mB) * pLand + static_cast<double>(pStyle.mWater.mB) * tWater;
+    }
+    double tFactor = 1.0;
+    if (HasShading() && pLand > 0 && tStrength > 0.0)
+    {
+        // Golge: duz araziye gore aydinlik farki; sadece kara oraninda
+        const double tDelta = (ShadeAt(pU, pV) - tFlatLight) * 1.8 * tStrength;
+        tFactor = 1.0 + tDelta * pLand / pCovered;
+        tFactor = std::min(std::max(tFactor, 0.45), 1.55);
+    }
+    pPixel[0] = static_cast<uint8_t>(std::min(255.0, tR / pCovered * tFactor));
+    pPixel[1] = static_cast<uint8_t>(std::min(255.0, tG / pCovered * tFactor));
+    pPixel[2] = static_cast<uint8_t>(std::min(255.0, tB / pCovered * tFactor));
+    pPixel[3] = static_cast<uint8_t>(255 * pCovered / pSamples);
+}
+2.5 src/data/TerrainStore.h
+Başlık yorumundaki seviye listesine ekle:
+//                              4 = yakin zoom: 32x32 parcadan biri (1/32 derece,
+//                                  1024 px), raster'dan degil DSF ucgenlerinden
+//                                  boyanir (TerrainTriangles) -> keskin kenarlar
+class TerrainRaster; altına:
+class TerrainTriangles;
+class DsfReader;
+TerrainImageKeyHash::operator() gövdesini şununla değiştir. Eski özet seviye * 16 + parça kullanıyordu; seviye 4'ün 1024 parçasıyla çakışırdı.
+        // karo * (8 seviye) * (1024 parca) * (8 bicim): carpisma yok
+        size_t tHash = static_cast<size_t>(SceneryIndex::TileKey(pKey.mWest, pKey.mSouth));
+        tHash = tHash * 8 + static_cast<size_t>(pKey.mLevel);
+        tHash = tHash * 1024 + static_cast<size_t>(pKey.mChunk);
+        return tHash * 8 + static_cast<size_t>(pKey.mStyle);
+static const int kLevelCount = 4; →
+    static const int kLevelCount = 5;
+    static const int kDetailLevel = 4;  // DSF ucgenlerinden boyanan yakin zoom seviyesi
+BuildRaster bildiriminin altına:
+    // Yakin zoom icin karonun temel arazi ucgenlerini DSF'ten okur (diske yazilmaz)
+    static bool LoadTriangles(const SceneryIndex& pIndex, int pWest, int pSouth, TerrainTriangles* pOut,
+                              std::string* pLog);
+private: içinde, TerrainRaster* RasterFor(int pWest, int pSouth); altına:
+    TerrainTriangles* TrianglesFor(int pWest, int pSouth);
+
+    // Adaylar icinde overlay olmayan ilk DSF'i acar (pData okuyucu boyunca yasamali)
+    static bool OpenBaseMesh(const std::vector<DsfCandidate>& pCandidates, const std::string& pName,
+                             std::vector<uint8_t>* pData, DsfReader* pReader, std::string* pPath,
+                             std::string* pLog);
+mRasters üyesinin altına:
+    // Yakin zoom ucgenleri (karo basina ~30 MB; en son kullanilan basta)
+    std::list<std::pair<int, std::unique_ptr<TerrainTriangles>>> mTriangles;
+2.6 src/data/TerrainStore.cpp
+a) #include "data/TerrainRaster.h" altına #include "data/TerrainTriangles.h"; kMaxRastersInMemory altına:
+const size_t kMaxTriangleTiles = 2;     // yakin zoom ucgenleri, her biri ~30 MB
+b) ImageSize ve ChunksPerSide:
+int TerrainStore::ImageSize(int pLevel)
+{
+    const int kSizes[kLevelCount] = {64, 256, 1024, 1024, 1024};
+    return kSizes[pLevel];
+}
+
+int TerrainStore::ChunksPerSide(int pLevel)
+{
+    if (pLevel == kDetailLevel)
+    {
+        return TerrainTriangles::kChunksPerSide;
+    }
+    return pLevel == 3 ? 4 : 1;
+}
+c) BuildRaster'da DSF'i açan döngü artık hem raster hem üçgenler için ortak olan OpenBaseMesh'e taşınıyor. BuildRaster içinde const Clock::time_point tStart = Clock::now(); satırından fonksiyonun sonuna kadar olan her şeyi sil, yerine şunu koy (sonuna üç yeni fonksiyon da dahil):
+    const Clock::time_point tStart = Clock::now();
+    std::vector<uint8_t> tData;
+    DsfReader tReader;
+    std::string tPath;
+    if (!OpenBaseMesh(*tCandidates, tName, &tData, &tReader, &tPath, pLog))
+    {
+        // Sadece overlay DSF'leri var (veya hepsi okunamadi): temel mesh yok
+        *pState = tNoBaseState;
+        if (!pCacheDirectory.empty())
+        {
+            WriteNoBaseMarker(tNoBasePath, tKey);
+        }
+        *pLog += "terrain " + tName + ": no base mesh (only overlays)\n";
+        return false;
+    }
+
+    // Arazi turu indeksi -> sinif
+    std::vector<TerrainClass> tClasses;
+    for (const std::string& tTerrain : tReader.Info().mTerrainNames)
+    {
+        tClasses.push_back(ClassifyTerrain(tTerrain));
+    }
+    pOut->Reset(pWest, pSouth);
+    std::string tError;
+    const bool tOk = tReader.ForEachTriangle(
+        [&](const DsfTriangle& pTriangle)
+        {
+            if ((pTriangle.mPatchFlags & DsfReader::kPatchFlagOverlay) == 0 && pTriangle.mTerrain >= 0 &&
+                pTriangle.mTerrain < static_cast<int>(tClasses.size()))
+            {
+                pOut->FillTriangle(pTriangle.mLon, pTriangle.mLat, tClasses[pTriangle.mTerrain]);
+            }
+        },
+        &tError);
+    if (!tOk)
+    {
+        *pLog += "terrain " + tName + ": " + tError + " (" + tPath + ")\n";
+        *pState = TerrainTileState::Failed;
+        return false;
+    }
+    DsfRaster tElevation;
+    if (tReader.ReadRaster("elevation", &tElevation))
+    {
+        pOut->ComputeShading(tElevation);
+    }
+    if (!pCacheDirectory.empty() && !pOut->Save(tCachePath, tKey))
+    {
+        *pLog += "terrain " + tName + ": cannot write cache " + tCachePath + "\n";
+    }
+    *pLog += std::format("terrain {}: built from {} in {:.1f} s (water {:.0f}%, relief {})\n", tName, tPath,
+                         std::chrono::duration<double>(Clock::now() - tStart).count(),
+                         100.0 * pOut->CountOf(TerrainClass::Water) / (TerrainRaster::kSize * TerrainRaster::kSize),
+                         pOut->HasShading() ? "yes" : "no");
+    *pState = TerrainTileState::Ready;
+    return true;
+}
+
+bool TerrainStore::OpenBaseMesh(const std::vector<DsfCandidate>& pCandidates, const std::string& pName,
+                                std::vector<uint8_t>* pData, DsfReader* pReader, std::string* pPath,
+                                std::string* pLog)
+{
+    // Oncelik sirasiyla: overlay olmayan ilk DSF karonun temel mesh'idir
+    for (const DsfCandidate& tCandidate : pCandidates)
+    {
+        if (!ReadWholeFile(tCandidate.mPath, pData))
+        {
+            *pLog += "terrain " + pName + ": cannot read " + tCandidate.mPath + "\n";
+            continue;
+        }
+        std::string tError;
+        if (SevenZip::IsArchive(pData->data(), pData->size()))
+        {
+            std::vector<uint8_t> tPlain;
+            if (!SevenZip::ExtractFirstFile(*pData, &tPlain, &tError))
+            {
+                *pLog += "terrain " + pName + ": " + tError + " (" + tCandidate.mPath + ")\n";
+                continue;
+            }
+            pData->swap(tPlain);
+        }
+        if (!pReader->Open(*pData, &tError))
+        {
+            *pLog += "terrain " + pName + ": " + tError + " (" + tCandidate.mPath + ")\n";
+            continue;
+        }
+        if (pReader->Info().mOverlay)
+        {
+            continue;  // ustune serilen katman (havalimani, nesneler): zemin degil
+        }
+        *pPath = tCandidate.mPath;
+        return true;
+    }
+    return false;
+}
+
+bool TerrainStore::LoadTriangles(const SceneryIndex& pIndex, int pWest, int pSouth, TerrainTriangles* pOut,
+                                 std::string* pLog)
+{
+    const std::vector<DsfCandidate>* tCandidates = pIndex.CandidatesFor(pWest, pSouth);
+    if (!tCandidates)
+    {
+        return false;
+    }
+    const std::string tName = SceneryIndex::TileName(pWest, pSouth);
+    const Clock::time_point tStart = Clock::now();
+    std::vector<uint8_t> tData;
+    DsfReader tReader;
+    std::string tPath;
+    if (!OpenBaseMesh(*tCandidates, tName, &tData, &tReader, &tPath, pLog))
+    {
+        return false;
+    }
+    std::vector<TerrainClass> tClasses;
+    for (const std::string& tTerrain : tReader.Info().mTerrainNames)
+    {
+        tClasses.push_back(ClassifyTerrain(tTerrain));
+    }
+    pOut->Reset(pWest, pSouth);
+    std::string tError;
+    const bool tOk = tReader.ForEachTriangle(
+        [&](const DsfTriangle& pTriangle)
+        {
+            if ((pTriangle.mPatchFlags & DsfReader::kPatchFlagOverlay) == 0 && pTriangle.mTerrain >= 0 &&
+                pTriangle.mTerrain < static_cast<int>(tClasses.size()))
+            {
+                pOut->Add(pTriangle.mLon, pTriangle.mLat, tClasses[pTriangle.mTerrain]);
+            }
+        },
+        &tError);
+    if (!tOk)
+    {
+        *pLog += "terrain detail " + tName + ": " + tError + " (" + tPath + ")\n";
+        return false;
+    }
+    *pLog += std::format("terrain detail {}: {} triangles, {:.0f} MB in {:.1f} s\n", tName, pOut->TriangleCount(),
+                         pOut->MemoryBytes() / 1048576.0,
+                         std::chrono::duration<double>(Clock::now() - tStart).count());
+    return true;
+}
+
+TerrainTriangles* TerrainStore::TrianglesFor(int pWest, int pSouth)
+{
+    const int tKey = SceneryIndex::TileKey(pWest, pSouth);
+    for (auto tIterator = mTriangles.begin(); tIterator != mTriangles.end(); ++tIterator)
+    {
+        if (tIterator->first == tKey)
+        {
+            mTriangles.splice(mTriangles.begin(), mTriangles, tIterator);  // en son kullanilan basa
+            return mTriangles.front().second.get();
+        }
+    }
+    {
+        std::lock_guard<std::mutex> tLock(mMutex);
+        mStatus = "Loading terrain detail " + SceneryIndex::TileName(pWest, pSouth);
+    }
+    std::unique_ptr<TerrainTriangles> tTriangles = std::make_unique<TerrainTriangles>();
+    std::string tLog;
+    const bool tOk = LoadTriangles(mIndex, pWest, pSouth, tTriangles.get(), &tLog);
+    if (!tLog.empty())
+    {
+        tLog.pop_back();
+        AddLog(tLog);
+    }
+    if (!tOk)
+    {
+        return nullptr;
+    }
+    mTriangles.emplace_front(tKey, std::move(tTriangles));
+    if (mTriangles.size() > kMaxTriangleTiles)
+    {
+        mTriangles.pop_back();
+    }
+    return mTriangles.front().second.get();
+}
+d) WorkerLoop içinde görüntüyü üreten kısım. TerrainImage tImage; satırından tRaster->BuildImage(...) satırına kadar olan bölümü şununla değiştir:
+        TerrainImage tImage;
+        tImage.mKey = tKey;
+        tImage.mSize = ImageSize(tKey.mLevel);
+        const TerrainImageStyle tStyle = tKey.mStyle >= 0 && tKey.mStyle < static_cast<int>(mStyles.size())
+                                             ? mStyles[tKey.mStyle]
+                                             : TerrainImageStyle();
+        if (tKey.mLevel == kDetailLevel)
+        {
+            // Yakin zoom: parca raster'dan degil, dogrudan DSF ucgenlerinden boyanir
+            const TerrainTriangles* tTriangles = TrianglesFor(tKey.mWest, tKey.mSouth);
+            if (!tTriangles)
+            {
+                continue;
+            }
+            tRaster->BuildDetailImage(*tTriangles, tKey.mChunk, tImage.mSize, mPalette, tStyle, &tImage.mRgba);
+        }
+        else
+        {
+            const int tChunks = ChunksPerSide(tKey.mLevel);
+            const int tSpan = TerrainRaster::kSize / tChunks;
+            const int tX0 = (tKey.mChunk % tChunks) * tSpan;
+            const int tY0 = (tKey.mChunk / tChunks) * tSpan;
+            tRaster->BuildImage(tX0, tY0, tX0 + tSpan, tY0 + tSpan, tImage.mSize, mPalette, tStyle, &tImage.mRgba);
+        }
+2.7 src/layers/TerrainLayer.h
+#include "Layer.h" altına #include "MapView.h" ve #include "gfx/Mesh.h"; <unordered_map> altına #include <vector>.
+Başlık yorumundaki seviye tablosunun son satırını değiştir:
+//                                 < 8000 -> seviye 3 (4096 px, 16 parca)
+//                                 daha cok -> seviye 4 (DSF ucgenlerinden 1/32
+//                                             derecelik parcalar, ~32768 px/derece)
+static int DesiredLevel(double pPixelsPerDegree); altına:
+    // Seviye 4: karonun ekrana giren 1/32 derecelik parcalarini ister ve cizer
+    void DrawDetailChunks(Gfx::Canvas& pCanvas, const MapView& pView, const GeoBounds& pBounds, int pLon, int pLat,
+                          double pTileWest, int pStyle, std::vector<Gfx::TexturedVertex>& pStrips);
+2.8 src/layers/TerrainLayer.cpp
+a) Sabitler:
+const size_t kTextureBudget = 512u << 20;      // video belleginde en fazla ~512 MB doku (seviye 4 parcalari 4 MB)
+ve kChunkStrips altına:
+const int kDetailStrips = 1;                   // 1/32 derecelik parcada Mercator egriligi onemsiz
+const double kDetailPixelsPerDegree = 8000.0;  // bundan yakinda zemin DSF ucgenlerinden boyanir
+b) DesiredLevel'ın sonundaki return 3; satırını şununla değiştir:
+    if (pPixelsPerDegree < kDetailPixelsPerDegree)
+    {
+        return 3;
+    }
+    return TerrainStore::kDetailLevel;
+c) Draw içinde if (tLevel == 3) → if (tLevel >= 3). Seviye 4'te de 0,25°'lik parçalar altta yedek olarak çizilsin diye. Bu bloğun kapanışından hemen sonra, karo döngüsünün içinde:
+            // Yakin zoom: ekrana giren 1/32 derecelik parcalar, DSF ucgenlerinden
+            if (tLevel == TerrainStore::kDetailLevel)
+            {
+                DrawDetailChunks(tCanvas, tView, tBounds, tLon, tLat, tTileWest, tStyle, tStrips);
+            }
+d) Draw fonksiyonunun üstüne yeni fonksiyon:
+void TerrainLayer::DrawDetailChunks(Gfx::Canvas& pCanvas, const MapView& pView, const GeoBounds& pBounds, int pLon,
+                                    int pLat, double pTileWest, int pStyle,
+                                    std::vector<Gfx::TexturedVertex>& pStrips)
+{
+    const int tCount = TerrainStore::ChunksPerSide(TerrainStore::kDetailLevel);
+    const double tStep = 1.0 / tCount;
+    const double tTileNorth = pLat + 1.0;
+    // Ekrandaki sutun / satir araligi (satir 0 = kuzey); karonun disi kirpilir
+    const int tFirstColumn = std::max(0, static_cast<int>(std::floor((pBounds.mWest - pTileWest) * tCount)));
+    const int tLastColumn = std::min(tCount - 1, static_cast<int>(std::floor((pBounds.mEast - pTileWest) * tCount)));
+    const int tFirstRow = std::max(0, static_cast<int>(std::floor((tTileNorth - pBounds.mNorth) * tCount)));
+    const int tLastRow = std::min(tCount - 1, static_cast<int>(std::floor((tTileNorth - pBounds.mSouth) * tCount)));
+    for (int tRow = tFirstRow; tRow <= tLastRow; ++tRow)
+    {
+        for (int tColumn = tFirstColumn; tColumn <= tLastColumn; ++tColumn)
+        {
+            const int tChunk = tRow * tCount + tColumn;
+            const TerrainImageKey tKey = {pLon, pLat, TerrainStore::kDetailLevel, tChunk, pStyle};
+            const Gfx::Texture* tTexture = UseTexture(tKey);
+            if (!tTexture)
+            {
+                mStore.Request(tKey);
+                continue;
+            }
+            const double tWest = pTileWest + tColumn * tStep;
+            const double tNorth = tTileNorth - tRow * tStep;
+            pStrips.clear();
+            AddLatLonStrips(pStrips, pView, tWest, tNorth - tStep, tWest + tStep, tNorth, kDetailStrips);
+            pCanvas.DrawTextured(*tTexture, pStrips);
+        }
+    }
+}
+2.9 CMakeLists.txt ve test
+CORE_SOURCES içinde src/data/TerrainRaster.cpp altına src/data/TerrainTriangles.cpp ekle.
+tests/tests.cpp'ye eklediğim 6 kontrol yama dosyasında var (TestTerrain içinde, önbellek testinden önce; ayrıca iki yeni #include). Elle eklemek zorunda değilsin, ama git apply ile gelirler.
+Test (X-Plane'de): Seattle'da bir kıyıya ya da göle zoom 14–16'ya kadar yaklaş.
+İlk yaklaşmada durum çubuğunda kısa bir süre "Loading terrain detail" görünmeli.
+Kıyı ve sınırlar artık keskin olmalı.
+Log'da terrain detail +47-123: N triangles, X MB in Y s satırının üçgen sayısı ve süresiyle birlikte görünmesi lazım; bunu bana gönderirsen bellek ve süre tahminlerimi doğrularım.
+Kaydırırken FPS düşüyor mu, ona da bak.
+Sınırlar:
+Kabartma hâlâ yaklaşık 100 m çözünürlükte, yakında yumuşak görünür.
+Seviye 4 ancak 8000 piksel/derece'den sonra devreye giriyor; bu yaklaşık zoom 13–13,5.
+Değişiklikleri depoya gönderemedim: bu oturumun depona sadece okuma izni var, push 403 ile reddedildi. Değişiklikleri buradaki kopyada fix-popout-terrain dalına commit ettim (5dbd261), ama o commit senin GitHub'ına gitmedi.
+Zaten düzeltmeleri kendin yapmak istediğin için bu bir sorun değil. Önceki mesajdaki adımları uygula, ya da popout_terrain_fix.patch dosyasını proje köküne koyup git apply popout_terrain_fix.patch çalıştır; yama, depodaki son commit olan ca22558'e göre hazırlandı. Sonra derleyip test et, commit ve push'u da kendin yap.
+İstersen bu oturuma yazma izni de verebilirsin; o zaman dalı doğrudan push ederim.
