@@ -1,1 +1,28 @@
-Akış şeması hazırla kodlar arası veri akışı çalışma döngüsü vs kapsamlı bir şema istemiştim ayrıca, script açıklamalarını 2 3 satır olacak şekilde her birini biraz daha detaylı açıklamanı istemiştim bunu da yap ayrıca sondaki fps henüz ölçülmedi gereksiz bir mesaj onu kaldır. pdf halini de güncellemeyi unutma.Bir de harita zemininde rahatsız edici garip bir sorun var bunun sebebini anlayamadım üçgenleştirmeden mi kaynaklı bilmiyorum dsf zeminde yaklaşınca oldukça kötü duran alakasız üçgen üçgen desenler var. Uzaktan bakınca kötü durmuyor ama yaklaşınca kötü duruyor. Mesh üçgenlemesinin hesabının boyuta göre büyütüldükçe tekrar yapılması falan mı gerekiyor acaba bu sorun için. normal xplane haritasında böyle bir durum yok buna bir bak. Görselleri bıraktım. [Image 1] [Image 2] [Image 3] VFR IFR görünümlerinde zaten kıtalar üzeri yükselti çok belirtilmediği için böyle bir sorun yok sanırım. scenery görünümü problemli.
+X-Plane harita plugininde Scenery modundaki "yaklasinca ucgen ucgen desen" sorunu hakkinda ikinci bir gorus. Kod tabani: src/data/DsfReader.*, src/data/TerrainStore.cpp (BuildRaster ve LoadTriangles icindeki ForEachTriangle lambdalari), src/data/TerrainRaster.cpp (FillTriangle, BuildDetailImage, FinishPixel), src/data/TerrainTriangles.*.
+
+Teshis (yuksek olasilik, once dogrula):
+- Sorun ucgenlemede degil, sinif boyamada. VFR (Elevation) ve IFR (LandWater) stilleri arazi sinifini kullanmiyor ve temiz; ikisinden VFR'da golge de var. Yani kaynak golge/rakim degil, TerrainClass renkleri.
+- DSF'te ayni ucgenlerin ustune "border" (gecis) patch'leri cizilir; X-Plane bunlari kose basina alfa ile yumusak karistirir. Bizim kod overlay olmayan TUM patch'leri tam opak boyuyor (TerrainStore.cpp, iki yerde: mPatchFlags & kPatchFlagOverlay == 0 kosulu). Sonra gelen patch oncekini eziyor, border'lar keskin kenarli yabanci renk ucgenler olarak gorunuyor.
+- DsfReader sadece ilk 3 duzlemi (lon, lat, elev) okuyor (Pool::mPlanes[3]); border alfa duzlemi atlaniyor ve DsfTriangle havuzun duzlem sayisini tasimiyor.
+- Uzaktan BuildImage ornekleri ortaladigi icin gizleniyor; seviye 4/5 (BuildDetailImage) ucgenleri birebir boyadigi icin belirginlesiyor.
+
+1. adim, dogrulama (tahmin etme, gercek dosyaya bak; proje kurali):
+- tools/dsfinfo ile bir demo DSF'te (ornegin +47-122) her patch icin flags (physical/overlay), havuz duzlem sayisi (mPlaneCount) ve arazi adini listele. Ucgen sayisini (flags, plane count) ciftine gore say.
+- Beklenti (dogrulanacak): taban patch'ler physical=1; border patch'ler physical=0, overlay=0 ve havuzlari fazladan alfa duzlemli (5 yerine 6, ya da s/t ile 7 yerine 8). Hangi duzlemin alfa oldugunu DSF spesifikasyonu ve dosyayla teyit et.
+
+2. adim, hizli duzeltme:
+- DsfTriangle'a havuzun duzlem sayisini (veya bIsBorder) ekle; kenar ucgenlerini (border) FillTriangle / TerrainTriangles::Add'e hic verme, sadece taban patch'i boya.
+- Raster onbellek surumunu artir (eski .terrain dosyalari yeniden uretilsin).
+- Sonuc: rastgele ucgenler gider; siniflar arasi sinir hala ucgen kenari boyunca keskin kalir.
+
+3. adim, dogru duzeltme (X-Plane gibi yumusak gecis):
+- DsfReader border alfa duzlemini de okusun (kose basina 0..1).
+- TerrainTriangles border ucgenlerini alfa ile saklasin.
+- BuildDetailImage: once taban siniflarini boya (bugunku gibi), sonra border ucgenlerini barisentrik alfa ile rengi karistirarak uygula (piksel basina tek sinif yerine renk birikimi gerekir; golge FinishPixel'deki kuralla ayni kalsin).
+- Kaba raster (sinif baytlari) icin: border ucgeninde ortalama alfa >= 0.5 ise border sinifini yaz.
+
+Ek, istege bagli:
+- Benzer siniflarin renklerini yaklastir (terrain_colors.ini / TerrainPalette), ornegin tarla ile cayir.
+- Mesh'i zoom'a gore yeniden ucgenlemek bu soruna cozum degil.
+
+Kod standardi: m/p/t/k/g onekleri, suslu parantez alt satirda, yorumlar Turkce ASCII, 120 karakter sinir. tests/tests.cpp'ye border'in atlandigini/karistirildigini sinayan bir kontrol ekle.
