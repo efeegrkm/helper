@@ -15,3 +15,975 @@ index d16584e..67940f0 100644
 +- 0.14 (2026-11-05, bu oturumda derlendi, X-Plane'de denenmedi): pop-out
 +  düzeltmesi (bağlam başına VAO), zemin seviye 4 (DSF üçgenlerinden 1/32°
 +  parça), alt katmanlar (`Layer::AddSubLayer`, ayar anahtarı
++  `<katman>.<alt>`; yüzeyler, pistler, nesneler, çizimler), kritik çizgiler
++  2 px (pist kenarı, havalimanı sınırı, kaplama kenarı; `DrawStatic`
++  pLineWidth = glLineWidth), çizim araçları yüzen `ui/ToolPalette`'e taşındı.
+ - Sıradaki: kullanıcının mod geri bildirimi (X-Plane ekran görüntüsüyle
+   renk ayarı), MEF rakamları; IOS ekranı için öneriler kullanıcıya sunuldu
+   (kullanıcı bu haritayı simülatör IOS ekranlarında kullanacak).
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9f960a5..e36e390 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -88,6 +88,7 @@ set(PLUGIN_SOURCES
+     src/ui/UiDraw.cpp
+     src/ui/Toolbar.cpp
+     src/ui/LayerPanel.cpp
++    src/ui/ToolPalette.cpp
+     src/ui/ModePanel.cpp
+     src/ui/StatusBar.cpp
+ )
+@@ -204,6 +205,7 @@ if(MAP_PREVIEW AND WIN32)
+         src/gfx/GlApi.cpp
+         src/gfx/GlScreen.cpp
+         src/gfx/Canvas.cpp
++        src/gfx/ContextVertexArray.cpp
+         src/gfx/StaticMesh.cpp
+         src/gfx/Texture.cpp
+         src/layers/MapSymbols.cpp
+@@ -222,6 +224,7 @@ if(MAP_PREVIEW AND WIN32)
+         src/ui/UiDraw.cpp
+         src/ui/Toolbar.cpp
+         src/ui/LayerPanel.cpp
++        src/ui/ToolPalette.cpp
+         src/ui/ModePanel.cpp
+         src/ui/StatusBar.cpp)
+     map_compile_options(map_preview)
+diff --git a/MIMARI.md b/MIMARI.md
+index e3c6367..fe2a522 100644
+--- a/MIMARI.md
++++ b/MIMARI.md
+@@ -154,8 +154,9 @@ Yeni katman eklemek: `Layer`'dan türet → `Draw`/`DrawLabels`/`Describe` yaz 
+ ### 3.6 Arayüz — `src/ui/`
+ | Dosya | Görev |
+ |---|---|
+-| `Toolbar.*` | Üst şerit (dar pencerede iki satır): Layers, Map: <mod>, takip, çizim araçları, Pop out |
+-| `LayerPanel.*` | Gruplu katman listesi (üç durumlu kutu, aç/kapa oku) |
++| `Toolbar.*` | Üst şerit (dar pencerede iki satır): Layers, Map: <mod>, takip, Draw tools, Pop out; gruplar arası ayırıcı |
++| `ToolPalette.*` | Yüzen çizim paleti: Pan/Point/Route/Region + Finish/Undo/Clear; başlıktan sürüklenir, seçili araca katlanır; yeri `[tools]` |
++| `LayerPanel.*` | Grup > katman > alt katman listesi (üç durumlu kutu, aç/kapa oku, varsayılan katlı, tekerlekle kaydırma) |
+ | `ModePanel.*` | Harita modu seçimi |
+ | `StatusBar.*` | İmleç koordinatı, zoom, mesaj, ölçek çubuğu |
+ | `UiDraw.*` | Kutu, düğme, onay kutusu, gölgeli yazı (`XPLMDrawString`, sadece ASCII); `Ui::k...` paleti |
+diff --git a/README.md b/README.md
+index b51d4b6..6c59804 100644
+--- a/README.md
++++ b/README.md
+@@ -202,7 +202,7 @@ Sorun olursa: Diagnostics mode açıp aynı şeyi tekrarla ve Log.txt'yi gönder
+ | `src/Layer.h`, `src/LayerManager.*` | Katman arayüzü, liste, görünürlük kaydı, etiket önceliği |
+ | `src/layers/` | Terrain, Grid, Runway, Airway, Airport, Navaid (VOR/NDB/ILS/Fix), Fms, Track, Aircraft, Drawing |
+ | `src/MapTheme.*` | Harita modları: renkler, zemin biçimi, mod başına varsayılan katmanlar |
+-| `src/ui/` | Toolbar, LayerPanel (gruplu), ModePanel, StatusBar, UiDraw |
++| `src/ui/` | Toolbar, ToolPalette (çizim paleti), LayerPanel (gruplu, alt katmanlı), ModePanel, StatusBar, UiDraw |
+ | `src/gfx/` | OpenGL 3.3: Canvas (tek çizim kapısı), Mesh, StaticMesh (GPU'da kalıcı), Texture, GlApi |
+ | `src/data/NavDatabase.*`, `NavLoader.*` | X-Plane nav verisi (SDK) + ızgara |
+ | `src/data/Apt*.*`, `AirportGeometry*.*`, `AirportDetail*.*`, `AirportShapes.*` | apt.dat okuyucu: indeks, ayrıntı, çizim şekilleri |
+diff --git a/src/Layer.h b/src/Layer.h
+index bf7bcff..e9f8043 100644
+--- a/src/Layer.h
++++ b/src/Layer.h
+@@ -6,10 +6,17 @@
+ //   2. Draw() icinde ciz; yazilari DrawLabels() icinde ciz
+ //   3. Plugin.cpp'de LayerManager'a dogru sirada ekle
+ // Gorunurluk, ac/kapa dugmesi ve ayar dosyasina kayit kendiliginden olur.
++//
++// Alt katmanlar (istege bagli): bir katman yapicisinda AddSubLayer ile
++// parcalarini (ornek: "boundary", "pavement") tanitir; Draw icinde
++// IsSubLayerVisible(indeks) ile o parcayi cizip cizmeyecegine bakar.
++// Panelde katmanin altinda acilir liste olarak cikar, ayar dosyasina
++// "<katman>.<alt katman>" anahtariyla kaydedilir.
+ #pragma once
+ 
+ #include <string>
+ #include <string_view>
++#include <vector>
+ 
+ #include "MapTheme.h"
+ #include "ScreenMath.h"
+@@ -123,9 +130,70 @@ public:
+         return 50;
+     }
+ 
++    // --- Alt katmanlar ---
++    struct SubLayer
++    {
++        std::string mId;    // ayar anahtari parcasi (kucuk harf, ASCII)
++        std::string mName;  // panelde gorunen ad
++        bool mVisible = true;
++        bool mDefaultVisible = true;
++    };
++
++    int SubLayerCount() const
++    {
++        return static_cast<int>(mSubLayers.size());
++    }
++
++    const SubLayer& SubLayerAt(int pIndex) const
++    {
++        return mSubLayers[static_cast<size_t>(pIndex)];
++    }
++
++    // Gecersiz indeks: gorunur say (alt katmani olmayan cagiranlar bozulmasin)
++    bool IsSubLayerVisible(int pIndex) const
++    {
++        if (pIndex < 0 || pIndex >= SubLayerCount())
++        {
++            return true;
++        }
++        return mSubLayers[static_cast<size_t>(pIndex)].mVisible;
++    }
++
++    void SetSubLayerVisible(int pIndex, bool pVisible)
++    {
++        if (pIndex >= 0 && pIndex < SubLayerCount())
++        {
++            mSubLayers[static_cast<size_t>(pIndex)].mVisible = pVisible;
++        }
++    }
++
++    int VisibleSubLayerCount() const
++    {
++        int tCount = 0;
++        for (const SubLayer& tSub : mSubLayers)
++        {
++            tCount += tSub.mVisible ? 1 : 0;
++        }
++        return tCount;
++    }
++
++protected:
++    // Yapicida sirayla cagrilir; donen indeks IsSubLayerVisible icin
++    int AddSubLayer(std::string_view pId, std::string_view pName, bool pDefaultVisible = true)
++    {
++        SubLayer tSub;
++        tSub.mId = pId;
++        tSub.mName = pName;
++        tSub.mVisible = pDefaultVisible;
++        tSub.mDefaultVisible = pDefaultVisible;
++        mSubLayers.push_back(tSub);
++        return SubLayerCount() - 1;
++    }
++
+ private:
+     std::string mId;
+     std::string mName;
+     bool mVisible;
+     bool mDefaultVisible;
++    std::vector<SubLayer> mSubLayers;
+ };
+diff --git a/src/LayerManager.cpp b/src/LayerManager.cpp
+index ba4bb30..998c463 100644
+--- a/src/LayerManager.cpp
++++ b/src/LayerManager.cpp
+@@ -104,14 +104,38 @@ void LayerManager::LoadVisibility(const Settings& pSettings, const MapTheme& pTh
+             tDefault = pSettings.GetBool(kLegacySection, tLayer->Id(), tDefault);  // eski ayar
+         }
+         tLayer->SetVisible(pSettings.GetBool(tSection, tLayer->Id(), tDefault));
++
++        // Alt katmanlar: "<katman>.<alt>" anahtari; tema varsayilani ayni tam anahtarla verilebilir
++        for (int tSub = 0; tSub < tLayer->SubLayerCount(); ++tSub)
++        {
++            const std::string tKey = SubLayerKey(*tLayer, tSub);
++            bool tSubDefault = tLayer->SubLayerAt(tSub).mDefaultVisible;
++            for (const LayerDefault& tOverride : pTheme.mLayerDefaults)
++            {
++                if (tOverride.mId && tKey == tOverride.mId)
++                {
++                    tSubDefault = tOverride.mVisible;
++                }
++            }
++            tLayer->SetSubLayerVisible(tSub, pSettings.GetBool(tSection, tKey, tSubDefault));
++        }
+     }
+ }
+ 
++std::string LayerManager::SubLayerKey(const Layer& pLayer, int pSubLayer)
++{
++    return pLayer.Id() + "." + pLayer.SubLayerAt(pSubLayer).mId;
++}
++
+ void LayerManager::SaveVisibility(Settings& pSettings, const MapTheme& pTheme) const
+ {
+     const std::string tSection(LayerSectionFor(pTheme.mMode));
+     for (const std::unique_ptr<Layer>& tLayer : mLayers)
+     {
+         pSettings.SetBool(tSection, tLayer->Id(), tLayer->IsVisible());
++        for (int tSub = 0; tSub < tLayer->SubLayerCount(); ++tSub)
++        {
++            pSettings.SetBool(tSection, SubLayerKey(*tLayer, tSub), tLayer->IsSubLayerVisible(tSub));
++        }
+     }
+ }
+diff --git a/src/LayerManager.h b/src/LayerManager.h
+index 41a29e6..08cf412 100644
+--- a/src/LayerManager.h
++++ b/src/LayerManager.h
+@@ -37,6 +37,9 @@ public:
+     void LoadVisibility(const Settings& pSettings, const MapTheme& pTheme);
+     void SaveVisibility(Settings& pSettings, const MapTheme& pTheme) const;
+ 
++    // Alt katmanin ayar anahtari: "<katman>.<alt katman>" (ornek "airport_surfaces.boundary")
++    static std::string SubLayerKey(const Layer& pLayer, int pSubLayer);
++
+ private:
+     std::vector<std::unique_ptr<Layer>> mLayers;
+ };
+diff --git a/src/MapWindow.cpp b/src/MapWindow.cpp
+index 4d154fb..9daeeff 100644
+--- a/src/MapWindow.cpp
++++ b/src/MapWindow.cpp
+@@ -26,6 +26,7 @@ namespace
+ 
+ const char* kWindowSection = "window";
+ const char* kViewSection = "view";
++const char* kToolsSection = "tools";
+ 
+ const int kMinWidth = 400;           // pencere en kucuk boyutu (boxel)
+ const int kMinHeight = 260;
+@@ -404,7 +405,8 @@ void MapWindow::DrawControls(int pMouseX, int pMouseY, bool pMouseInside)
+     }
+ 
+     const ToolbarState tState = CurrentToolbarState();
+-    mLayerPanel.Layout(mToolbar.ButtonRect(ToolbarAction::Layers), mLayers);
++    mLayerPanel.Layout(mToolbar.ButtonRect(ToolbarAction::Layers), mArea.mBottom + StatusBar::kHeight + 4, mLayers);
++    mToolPalette.Layout(PaletteBounds(), tState);
+     mModePanel.Layout(mToolbar.ButtonRect(ToolbarAction::MapMode));
+ 
+     // Imlecin altindaki nokta: kontrollerin ustundeyse gosterme
+@@ -427,6 +429,7 @@ void MapWindow::DrawControls(int pMouseX, int pMouseY, bool pMouseInside)
+ 
+     mToolbar.Draw(mCanvas, pMouseX, pMouseY, tState);
+     mStatusBar.Draw(mCanvas, mArea, mView, tCursor, tMessage);
++    mToolPalette.Draw(mCanvas, pMouseX, pMouseY, tState);
+     mLayerPanel.Draw(mCanvas, pMouseX, pMouseY, mLayers);  // en ustte: acilir paneller
+     mModePanel.Draw(mCanvas, pMouseX, pMouseY, mMapMode);
+ }
+@@ -442,6 +445,16 @@ RectD MapWindow::ClearArea() const
+     return tClear;
+ }
+ 
++RectI MapWindow::PaletteBounds() const
++{
++    RectI tBounds = mArea;
++    tBounds.mTop -= mToolbar.Height() + 4;
++    tBounds.mBottom += StatusBar::kHeight + 4;
++    tBounds.mLeft += 4;
++    tBounds.mRight -= 4;
++    return tBounds;
++}
++
+ RectI MapWindow::ShowControlsButtonRect() const
+ {
+     RectI tRect;
+@@ -463,6 +476,7 @@ ToolbarState MapWindow::CurrentToolbarState() const
+     tState.mFollowing = mFollowAircraft;
+     tState.mHasAircraft = mAircraft.State().mValid;
+     tState.mPoppedOut = mWindow && XPLMWindowIsPoppedOut(mWindow);
++    tState.mToolsOpen = mToolPalette.IsVisible();
+     tState.mMode = mDrawings.GetMode();
+     tState.mCanFinish = mDrawings.Current() != nullptr;
+     tState.mCanUndo = tState.mCanFinish || mDrawings.ShapeCount() > 0;
+@@ -491,7 +505,7 @@ bool MapWindow::IsOverControls(int pX, int pY) const
+     }
+     std::optional<MapMode> tMode;
+     return mToolbar.Contains(pX, pY) || mStatusBar.Contains(pX, pY) || mLayerPanel.HitTest(pX, pY, mLayers).mInside ||
+-           mModePanel.HitTest(pX, pY, &tMode);
++           mModePanel.HitTest(pX, pY, &tMode) || mToolPalette.Contains(pX, pY);
+ }
+ 
+ void MapWindow::LogDiagnostics(float pNow, double pPixelsPerBoxel, const RectD& pScissor)
+@@ -530,6 +544,7 @@ int MapWindow::OnClick(int pX, int pY, XPLMMouseStatus pStatus)
+     if (pStatus == xplm_MouseDown)
+     {
+         XPLMBringWindowToFront(mWindow);
++        mPaletteDrag = false;
+         mPressOnMap = !HandleControlClick(pX, pY);
+         mPressMoved = false;
+         mPressX = pX;
+@@ -539,6 +554,14 @@ int MapWindow::OnClick(int pX, int pY, XPLMMouseStatus pStatus)
+         return 1;
+     }
+ 
++    if (pStatus == xplm_MouseDrag && mPaletteDrag)
++    {
++        mToolPalette.MoveBy(pX - mDragLastX, pY - mDragLastY);
++        mDragLastX = pX;
++        mDragLastY = pY;
++        return 1;
++    }
++
+     if (pStatus == xplm_MouseDrag && mPressOnMap)
+     {
+         // Kucuk titremeler tiklama sayilsin: esik asilana kadar kaydirma yok
+@@ -562,7 +585,12 @@ int MapWindow::OnClick(int pX, int pY, XPLMMouseStatus pStatus)
+         {
+             HandleMapClick(mPressX, mPressY);
+         }
++        if (mPaletteDrag)
++        {
++            SaveSettings();  // paletin yeni yeri
++        }
+         mPressOnMap = false;
++        mPaletteDrag = false;
+     }
+     return 1;  // tiklamayi her zaman tuket (gecirmek fare takibini bozuyor)
+ }
+@@ -599,6 +627,10 @@ int MapWindow::OnWheel(int pX, int pY, int pWheel, int pClicks)
+     {
+         return 1;  // yatay tekerlek: kullanmiyoruz
+     }
++    if (mShowControls && mLayerPanel.Scroll(pX, pY, pClicks))
++    {
++        return 1;  // uzun katman listesini kaydir (harita zoom yapmasin)
++    }
+     const double tDelta = pClicks * kWheelZoomStep;
+     if (mFollowAircraft && mAircraft.State().mValid)
+     {
+@@ -639,25 +671,24 @@ bool MapWindow::HandleControlClick(int pX, int pY)
+     const LayerPanel::Hit tPanelHit = mLayerPanel.HitTest(pX, pY, mLayers);
+     if (tPanelHit.mInside)
+     {
+-        if (!tPanelHit.mExpandGroup.empty())
++        ApplyLayerPanelHit(tPanelHit);
++        return true;
++    }
++    const ToolPalette::Hit tPaletteHit = mToolPalette.HitTest(pX, pY, CurrentToolbarState());
++    if (tPaletteHit.mInside)
++    {
++        if (tPaletteHit.mStartDrag)
+         {
+-            mLayerPanel.ToggleGroup(tPanelHit.mExpandGroup);  // grubu ac / kapa (katmanlar degismez)
+-            return true;
++            mPaletteDrag = true;
+         }
+-        for (int tIndex : tPanelHit.mToggle)
++        else if (tPaletteHit.mToggleCollapse)
+         {
+-            Layer* tLayer = mLayers.At(tIndex);
+-            // Grup kutusu: hepsini ayni duruma getir; tek katman: tersine cevir
+-            const bool tVisible = tPanelHit.mIsGroupBox ? tPanelHit.mGroupOn : !tLayer->IsVisible();
+-            if (tLayer->IsVisible() != tVisible)
+-            {
+-                tLayer->SetVisible(tVisible);
+-                Log("layer '{}': {}", tLayer->Id(), tVisible ? "on" : "off");
+-            }
++            mToolPalette.SetCollapsed(!mToolPalette.IsCollapsed());
++            SaveSettings();
+         }
+-        if (!tPanelHit.mToggle.empty())
++        else
+         {
+-            SaveSettings();
++            PerformToolbarAction(tPaletteHit.mAction);
+         }
+         return true;
+     }
+@@ -669,6 +700,58 @@ bool MapWindow::HandleControlClick(int pX, int pY)
+     return mStatusBar.Contains(pX, pY);
+ }
+ 
++void MapWindow::ApplyLayerPanelHit(const LayerPanel::Hit& pHit)
++{
++    if (!pHit.mExpandKey.empty())
++    {
++        mLayerPanel.ToggleExpanded(pHit.mExpandKey);  // grubu / katmani ac-kapa (gorunurluk degismez)
++        return;
++    }
++    bool tChanged = false;
++    if (pHit.mSubLayerOwner >= 0)
++    {
++        // Alt katman: tersine cevir. Acilirsa katman da acilir (yoksa gorunmezdi);
++        // son alt katman kapanirsa katman da kapanir (kutu "bos" gorunsun)
++        Layer* tLayer = mLayers.At(pHit.mSubLayerOwner);
++        const bool tVisible = !(tLayer->IsVisible() && tLayer->IsSubLayerVisible(pHit.mSubLayer));
++        tLayer->SetSubLayerVisible(pHit.mSubLayer, tVisible);
++        if (tVisible)
++        {
++            tLayer->SetVisible(true);
++        }
++        else if (tLayer->VisibleSubLayerCount() == 0)
++        {
++            tLayer->SetVisible(false);
++        }
++        Log("layer '{}': {}", LayerManager::SubLayerKey(*tLayer, pHit.mSubLayer), tVisible ? "on" : "off");
++        tChanged = true;
++    }
++    for (int tIndex : pHit.mToggle)
++    {
++        Layer* tLayer = mLayers.At(tIndex);
++        // Grup kutusu: hepsini ayni duruma getir; tek katman: tersine cevir
++        const bool tVisible = pHit.mIsGroupBox ? pHit.mGroupOn : !tLayer->IsVisible();
++        if (tLayer->IsVisible() != tVisible)
++        {
++            tLayer->SetVisible(tVisible);
++            Log("layer '{}': {}", tLayer->Id(), tVisible ? "on" : "off");
++        }
++        // Butun alt katmanlari kapali bir katman acilirsa hepsini ac (bos katman gostermesin)
++        if (tVisible && tLayer->SubLayerCount() > 0 && tLayer->VisibleSubLayerCount() == 0)
++        {
++            for (int tSub = 0; tSub < tLayer->SubLayerCount(); ++tSub)
++            {
++                tLayer->SetSubLayerVisible(tSub, true);
++            }
++        }
++        tChanged = true;
++    }
++    if (tChanged)
++    {
++        SaveSettings();
++    }
++}
++
+ void MapWindow::SetMapMode(MapMode pMode)
+ {
+     if (pMode == mMapMode)
+@@ -714,6 +797,15 @@ void MapWindow::PerformToolbarAction(ToolbarAction pAction)
+         case ToolbarAction::CenterAircraft:
+             CenterOnAircraft();
+             break;
++        case ToolbarAction::DrawTools:
++            mToolPalette.SetVisible(!mToolPalette.IsVisible());
++            if (!mToolPalette.IsVisible() && mDrawings.GetMode() != Drawings::Mode::Pan)
++            {
++                mDrawings.SetMode(Drawings::Mode::Pan);  // gizli palette cizim modunda kalinmasin
++            }
++            SaveDrawings();
++            SaveSettings();
++            break;
+         case ToolbarAction::ModePan:
+             mDrawings.SetMode(Drawings::Mode::Pan);
+             SaveDrawings();  // mod degisince yarim cizim bitirilmis olabilir
+@@ -813,6 +905,11 @@ void MapWindow::LoadSettings()
+     mShowControls = mSettings.GetBool(kViewSection, "show_controls", true);
+     mMapMode = ModeFromId(mSettings.GetString(kViewSection, "mode", "scenery"), MapMode::Scenery);
+ 
++    mToolPalette.SetVisible(mSettings.GetBool(kToolsSection, "visible", true));
++    mToolPalette.SetCollapsed(mSettings.GetBool(kToolsSection, "collapsed", false));
++    mToolPalette.SetOffset(mSettings.GetInt(kToolsSection, "offset_right", 8),
++                           mSettings.GetInt(kToolsSection, "offset_top", 8));
++
+     mLayers.LoadVisibility(mSettings, ThemeFor(mMapMode));
+ }
+ 
+@@ -835,6 +932,11 @@ void MapWindow::SaveSettings()
+     mSettings.SetBool(kViewSection, "show_controls", mShowControls);
+     mSettings.SetString(kViewSection, "mode", ThemeFor(mMapMode).mId);
+ 
++    mSettings.SetBool(kToolsSection, "visible", mToolPalette.IsVisible());
++    mSettings.SetBool(kToolsSection, "collapsed", mToolPalette.IsCollapsed());
++    mSettings.SetInt(kToolsSection, "offset_right", mToolPalette.OffsetRight());
++    mSettings.SetInt(kToolsSection, "offset_top", mToolPalette.OffsetTop());
++
+     mLayers.SaveVisibility(mSettings, ThemeFor(mMapMode));
+ 
+     if (!mSettings.Save())
+diff --git a/src/MapWindow.h b/src/MapWindow.h
+index 96dc129..f157a27 100644
+--- a/src/MapWindow.h
++++ b/src/MapWindow.h
+@@ -25,6 +25,7 @@
+ #include "ui/LayerPanel.h"
+ #include "ui/ModePanel.h"
+ #include "ui/StatusBar.h"
++#include "ui/ToolPalette.h"
+ #include "ui/Toolbar.h"
+ 
+ class AircraftData;
+@@ -95,6 +96,8 @@ private:
+     bool HandleControlClick(int pX, int pY);  // kontrollere tiklandiysa true
+     void HandleMapClick(int pX, int pY);      // haritaya (surukleme olmadan) tiklandi
+     void PerformToolbarAction(ToolbarAction pAction);
++    void ApplyLayerPanelHit(const LayerPanel::Hit& pHit);
++    RectI PaletteBounds() const;  // cizim paletinin kalabilecegi alan (seritlerin arasi)
+     void TogglePopOut();
+     void CenterOnAircraft();
+     ToolbarState CurrentToolbarState() const;
+@@ -126,6 +129,7 @@ private:
+     Toolbar mToolbar;
+     LayerPanel mLayerPanel;
+     ModePanel mModePanel;
++    ToolPalette mToolPalette;          // yuzen cizim araclari paneli
+     MapMode mMapMode = MapMode::Scenery;
+     StatusBar mStatusBar;
+     LabelPlacer mLabelPlacer;          // tum katmanlarin ortak etiket seyreltmesi
+@@ -150,6 +154,7 @@ private:
+     // etmezse birakinca tiklama sayilir
+     bool mPressOnMap = false;
+     bool mPressMoved = false;
++    bool mPaletteDrag = false;         // cizim paleti basligindan tasiniyor
+     int mPressX = 0;
+     int mPressY = 0;
+     int mDragLastX = 0;
+diff --git a/src/data/TerrainRaster.cpp b/src/data/TerrainRaster.cpp
+index 4d4e46d..f3fd3a5 100644
+--- a/src/data/TerrainRaster.cpp
++++ b/src/data/TerrainRaster.cpp
+@@ -234,6 +234,36 @@ double TerrainRaster::ShadeAt(double pU, double pV) const
+     return (tTop * (1.0 - tFy) + tBottom * tFy) / 255.0;
+ }
+ 
++double TerrainRaster::ShadeAtSmooth(double pU, double pV) const
++{
++    // Catmull-Rom: 4x4 komsu; cift dogrusalin yakinda gorunen kirik (elmas) deseni olmaz
++    auto tCubic = [](double pP0, double pP1, double pP2, double pP3, double pT)
++    {
++        return 0.5 * (2.0 * pP1 + (pP2 - pP0) * pT + (2.0 * pP0 - 5.0 * pP1 + 4.0 * pP2 - pP3) * pT * pT +
++                      (3.0 * pP1 - pP0 - 3.0 * pP2 + pP3) * pT * pT * pT);
++    };
++    const double tX = pU * kShadeSize - 0.5;
++    const double tY = pV * kShadeSize - 0.5;
++    const int tBaseX = static_cast<int>(std::floor(tX));
++    const int tBaseY = static_cast<int>(std::floor(tY));
++    const double tFx = tX - tBaseX;
++    const double tFy = tY - tBaseY;
++    double tRows[4];
++    for (int tRow = 0; tRow < 4; ++tRow)
++    {
++        const int tY0 = ClampInt(tBaseY + tRow - 1, 0, kShadeSize - 1);
++        double tValues[4];
++        for (int tColumn = 0; tColumn < 4; ++tColumn)
++        {
++            const int tX0 = ClampInt(tBaseX + tColumn - 1, 0, kShadeSize - 1);
++            tValues[tColumn] = mShade[static_cast<size_t>(tY0) * kShadeSize + tX0];
++        }
++        tRows[tRow] = tCubic(tValues[0], tValues[1], tValues[2], tValues[3], tFx);
++    }
++    const double tValue = tCubic(tRows[0], tRows[1], tRows[2], tRows[3], tFy) / 255.0;
++    return std::min(std::max(tValue, 0.0), 1.0);
++}
++
+ void TerrainRaster::BuildImage(int pX0, int pY0, int pX1, int pY1, int pOutSize, const TerrainPalette& pPalette,
+                                const TerrainImageStyle& pStyle, std::vector<uint8_t>* pRgba) const
+ {
+@@ -279,22 +309,25 @@ void TerrainRaster::BuildImage(int pX0, int pY0, int pX1, int pY1, int pOutSize,
+             const double tU = (pX0 + (tColumn + 0.5) * tBlockX) / kSize;
+             const double tV = (pY0 + (tRow + 0.5) * tBlockY) / kSize;
+             uint8_t* tPixel = pRgba->data() + (static_cast<size_t>(tRow) * pOutSize + tColumn) * 4;
+-            FinishPixel(tR, tG, tB, tCovered, tLand, tSamplesX * tSamplesY, tU, tV, pPalette, pStyle, tPixel);
++            FinishPixel(tR, tG, tB, tCovered, tLand, tSamplesX * tSamplesY, tU, tV, pPalette, pStyle, false, tPixel);
+         }
+     }
+ }
+ 
+-void TerrainRaster::BuildDetailImage(const TerrainTriangles& pTriangles, int pChunk, int pOutSize,
+-                                     const TerrainPalette& pPalette, const TerrainImageStyle& pStyle,
++void TerrainRaster::BuildDetailImage(const TerrainTriangles& pTriangles, int pChunksPerSide, int pChunk,
++                                     int pOutSize, const TerrainPalette& pPalette, const TerrainImageStyle& pStyle,
+                                      std::vector<uint8_t>* pRgba) const
+ {
+-    const int tChunks = TerrainTriangles::kChunksPerSide;
++    const int tChunks = pChunksPerSide;
+     const int tChunkColumn = pChunk % tChunks;
+     const int tChunkRow = pChunk / tChunks;
++    // Ucgenler 1/32 derecelik parcalara kayitli: kucuk parca kendini iceren buyugun listesini kullanir
++    const int tRatio = std::max(1, tChunks / TerrainTriangles::kChunksPerSide);
++    const int tParent = (tChunkRow / tRatio) * TerrainTriangles::kChunksPerSide + tChunkColumn / tRatio;
+ 
+-    // 1) Parcanin siniflarini ucgenlerden boya (piksel basina 1 sinif)
++    // 1) Parcanin siniflarini ucgenlerden boya (piksel basina 1 sinif; parcanin disi FillCells'te kirpilir)
+     std::vector<uint8_t> tCells(static_cast<size_t>(pOutSize) * pOutSize, static_cast<uint8_t>(TerrainClass::None));
+-    for (const uint32_t tIndex : pTriangles.TrianglesIn(pChunk))
++    for (const uint32_t tIndex : pTriangles.TrianglesIn(tParent))
+     {
+         double tLon[3];
+         double tLat[3];
+@@ -326,14 +359,104 @@ void TerrainRaster::BuildDetailImage(const TerrainTriangles& pTriangles, int pCh
+             const double tV = (tChunkRow + (tRow + 0.5) / pOutSize) / tChunks;
+             uint8_t* tPixel = pRgba->data() + (static_cast<size_t>(tRow) * pOutSize + tColumn) * 4;
+             FinishPixel(tColor.mR, tColor.mG, tColor.mB, 1, tClass == TerrainClass::Water ? 0 : 1, 1, tU, tV,
+-                        pPalette, pStyle, tPixel);
++                        pPalette, pStyle, true, tPixel);
++        }
++    }
++}
++
++void TerrainRaster::BleedTransparent(int pSize, std::vector<uint8_t>* pRgba)
++{
++    const size_t tSize = static_cast<size_t>(pSize);
++    if (pSize <= 0 || pRgba->size() < tSize * tSize * 4)
++    {
++        return;
++    }
++    uint8_t* tData = pRgba->data();
++    auto tPixel = [&](size_t pRow, size_t pColumn)
++    {
++        return tData + (pRow * tSize + pColumn) * 4;
++    };
++    // 1) Satir icinde: saydam piksel soldaki ve sagdaki opaklardan yakin olanin rengini alir.
++    // Kaynak hep ORIJINAL opak piksel (soldaki opaklarin yeri once isaretlenir).
++    std::vector<uint8_t> tRowHasOpaque(tSize, 0);
++    std::vector<int> tNearest(tSize, -1);
++    for (size_t tRow = 0; tRow < tSize; ++tRow)
++    {
++        int tLast = -1;
++        for (size_t tColumn = 0; tColumn < tSize; ++tColumn)
++        {
++            if (tPixel(tRow, tColumn)[3] != 0)
++            {
++                tLast = static_cast<int>(tColumn);
++            }
++            tNearest[tColumn] = tLast;
++        }
++        if (tLast < 0)
++        {
++            continue;  // tamamen saydam satir: 2. adimda
++        }
++        tRowHasOpaque[tRow] = 1;
++        int tNext = -1;
++        for (size_t tColumn = tSize; tColumn-- > 0;)
++        {
++            uint8_t* tTarget = tPixel(tRow, tColumn);
++            if (tTarget[3] != 0)
++            {
++                tNext = static_cast<int>(tColumn);
++                continue;
++            }
++            const int tLeft = tNearest[tColumn];
++            int tSource = tLeft;
++            if (tLeft < 0 || (tNext >= 0 && tNext - static_cast<int>(tColumn) < static_cast<int>(tColumn) - tLeft))
++            {
++                tSource = tNext;
++            }
++            const uint8_t* tFrom = tPixel(tRow, static_cast<size_t>(tSource));
++            tTarget[0] = tFrom[0];
++            tTarget[1] = tFrom[1];
++            tTarget[2] = tFrom[2];
++        }
++    }
++    // 2) Tamamen saydam satirlar: en yakin dolu satirin (1. adimdan sonra tam dolu) renklerini alir
++    std::vector<int> tAbove(tSize, -1);
++    int tLastFilled = -1;
++    for (size_t tRow = 0; tRow < tSize; ++tRow)
++    {
++        if (tRowHasOpaque[tRow])
++        {
++            tLastFilled = static_cast<int>(tRow);
++        }
++        tAbove[tRow] = tLastFilled;
++    }
++    int tBelow = -1;
++    for (size_t tRow = tSize; tRow-- > 0;)
++    {
++        if (tRowHasOpaque[tRow])
++        {
++            tBelow = static_cast<int>(tRow);
++            continue;
++        }
++        const int tRowIndex = static_cast<int>(tRow);
++        int tSource = tAbove[tRow];
++        if (tSource < 0 || (tBelow >= 0 && tBelow - tRowIndex < tRowIndex - tSource))
++        {
++            tSource = tBelow;
++        }
++        if (tSource < 0)
++        {
++            return;  // tamamen saydam goruntu
++        }
++        for (size_t tColumn = 0; tColumn < tSize; ++tColumn)
++        {
++            const uint8_t* tFrom = tPixel(static_cast<size_t>(tSource), tColumn);
++            std::copy(tFrom, tFrom + 3, tPixel(tRow, tColumn));
+         }
+     }
+ }
+ 
+ void TerrainRaster::FinishPixel(double pR, double pG, double pB, int pCovered, int pLand, int pSamples, double pU,
+                                 double pV, const TerrainPalette& pPalette, const TerrainImageStyle& pStyle,
+-                                uint8_t* pPixel) const
++                                bool pSmoothShade, uint8_t* pPixel) const
+ {
+     if (pCovered == 0)
+     {
+@@ -361,7 +484,8 @@ void TerrainRaster::FinishPixel(double pR, double pG, double pB, int pCovered, i
+     if (HasShading() && pLand > 0 && tStrength > 0.0)
+     {
+         // Golge: duz araziye gore aydinlik farki; sadece kara oraninda
+-        const double tDelta = (ShadeAt(pU, pV) - tFlatLight) * 1.8 * tStrength;
++        const double tShade = pSmoothShade ? ShadeAtSmooth(pU, pV) : ShadeAt(pU, pV);
++        const double tDelta = (tShade - tFlatLight) * 1.8 * tStrength;
+         tFactor = 1.0 + tDelta * pLand / pCovered;
+         tFactor = std::min(std::max(tFactor, 0.45), 1.55);
+     }
+diff --git a/src/data/TerrainRaster.h b/src/data/TerrainRaster.h
+index 9e01bd5..7e7cf21 100644
+--- a/src/data/TerrainRaster.h
++++ b/src/data/TerrainRaster.h
+@@ -48,26 +48,35 @@ public:
+     void BuildImage(int pX0, int pY0, int pX1, int pY1, int pOutSize, const TerrainPalette& pPalette,
+                     const TerrainImageStyle& pStyle, std::vector<uint8_t>* pRgba) const;
+ 
+-    // Yakin zoom: karonun pChunk. parcasini (1/32 derece, satir 0 = kuzey)
++    // Yakin zoom: karo pChunksPerSide x pChunksPerSide parcaya bolunur (32 veya 128;
++    // TerrainTriangles::kChunksPerSide'in kati). pChunk. parcayi (satir 0 = kuzey)
+     // raster'dan degil DOGRUDAN DSF ucgenlerinden pOutSize x pOutSize boyar.
+-    // Golge ve rakim bu raster'dan alinir; renkler BuildImage ile ayni kural.
+-    void BuildDetailImage(const TerrainTriangles& pTriangles, int pChunk, int pOutSize,
++    // Golge bu raster'dan bikubik (yumusak), rakim cift dogrusal okunur.
++    void BuildDetailImage(const TerrainTriangles& pTriangles, int pChunksPerSide, int pChunk, int pOutSize,
+                           const TerrainPalette& pPalette, const TerrainImageStyle& pStyle,
+                           std::vector<uint8_t>* pRgba) const;
+ 
++    // Saydam (alfa 0) piksellerin rengini en yakin opak komsudan doldurur (alfa
++    // 0 kalir). Dogrusal suzme / mipmap saydam pikselin siyah rengini kenara
++    // karistirip koyu sacak yapmasin diye. Tamamen saydam goruntuye dokunmaz.
++    static void BleedTransparent(int pSize, std::vector<uint8_t>* pRgba);
++
+     // Onbellek dosyasi. pKey, raster'in hangi DSF'lerden uretildigini tanimlar;
+     // Load, dosyadaki anahtar pKey ile ayni degilse false doner (yeniden uretilmeli).
+     bool Save(const std::string& pPath, const std::string& pKey) const;
+     bool Load(const std::string& pPath, const std::string& pKey);
+ 
+ private:
+-    double ShadeAt(double pU, double pV) const;  // 0..1 normalize koordinat, cift dogrusal
++    double ShadeAt(double pU, double pV) const;        // 0..1 normalize koordinat, cift dogrusal
++    double ShadeAtSmooth(double pU, double pV) const;  // ayni, bikubik (Catmull-Rom): yakinda elmas deseni yok
+ 
+     // Bir goruntu pikselinin son rengi. pR/pG/pB: sinif renklerinin toplami
+     // (pCovered ornek), pLand: kara ornegi sayisi, pSamples: toplam ornek,
+     // pU/pV: pikselin karodaki yeri (0..1, v = 0 kuzey).
++    // pSmoothShade: golge bikubik okunur (yakin zoom parcalari)
+     void FinishPixel(double pR, double pG, double pB, int pCovered, int pLand, int pSamples, double pU, double pV,
+-                     const TerrainPalette& pPalette, const TerrainImageStyle& pStyle, uint8_t* pPixel) const;
++                     const TerrainPalette& pPalette, const TerrainImageStyle& pStyle, bool pSmoothShade,
++                     uint8_t* pPixel) const;
+ 
+     int mWest = 0;
+     int mSouth = 0;
+diff --git a/src/data/TerrainStore.cpp b/src/data/TerrainStore.cpp
+index 0a68df7..491cafc 100644
+--- a/src/data/TerrainStore.cpp
++++ b/src/data/TerrainStore.cpp
+@@ -70,7 +70,7 @@ bool ReadWholeFile(const std::string& pPath, std::vector<uint8_t>* pOut)
+ 
+ int TerrainStore::ImageSize(int pLevel)
+ {
+-    const int kSizes[kLevelCount] = {64, 256, 1024, 1024, 1024};
++    const int kSizes[kLevelCount] = {64, 256, 1024, 1024, 1024, 1024};
+     return kSizes[pLevel];
+ }
+ 
+@@ -80,6 +80,10 @@ int TerrainStore::ChunksPerSide(int pLevel)
+     {
+         return TerrainTriangles::kChunksPerSide;
+     }
++    if (pLevel == kFineLevel)
++    {
++        return TerrainTriangles::kChunksPerSide * 4;
++    }
+     return pLevel == 3 ? 4 : 1;
+ }
+ 
+@@ -528,7 +532,7 @@ void TerrainStore::WorkerLoop()
+         const TerrainImageStyle tStyle = tKey.mStyle >= 0 && tKey.mStyle < static_cast<int>(mStyles.size())
+                                              ? mStyles[tKey.mStyle]
+                                              : TerrainImageStyle();
+-        if (tKey.mLevel == kDetailLevel)
++        if (tKey.mLevel >= kDetailLevel)
+         {
+             // Yakin zoom: parca raster'dan degil, dogrudan DSF ucgenlerinden boyanir
+             const TerrainTriangles* tTriangles = TrianglesFor(tKey.mWest, tKey.mSouth);
+@@ -536,7 +540,8 @@ void TerrainStore::WorkerLoop()
+             {
+                 continue;
+             }
+-            tRaster->BuildDetailImage(*tTriangles, tKey.mChunk, tImage.mSize, mPalette, tStyle, &tImage.mRgba);
++            tRaster->BuildDetailImage(*tTriangles, ChunksPerSide(tKey.mLevel), tKey.mChunk, tImage.mSize, mPalette,
++                                      tStyle, &tImage.mRgba);
+         }
+         else
+         {
+@@ -546,6 +551,7 @@ void TerrainStore::WorkerLoop()
+             const int tY0 = (tKey.mChunk / tChunks) * tSpan;
+             tRaster->BuildImage(tX0, tY0, tX0 + tSpan, tY0 + tSpan, tImage.mSize, mPalette, tStyle, &tImage.mRgba);
+         }
++        TerrainRaster::BleedTransparent(tImage.mSize, &tImage.mRgba);  // mipmap kenarlari koyulasmasin
+ 
+         std::lock_guard<std::mutex> tLock(mMutex);
+         mResults.push_back(std::move(tImage));
+diff --git a/src/data/TerrainStore.h b/src/data/TerrainStore.h
+index 30542ca..fd0e65b 100644
+--- a/src/data/TerrainStore.h
++++ b/src/data/TerrainStore.h
+@@ -18,6 +18,10 @@
+ //                              4 = yakin zoom: 32x32 parcadan biri (1/32 derece,
+ //                                  1024 px), raster'dan degil DSF ucgenlerinden
+ //                                  boyanir (TerrainTriangles) -> keskin kenarlar
++//                              5 = cok yakin zoom: 128x128 parcadan biri (1/128
++//                                  derece, 1024 px; ~0,85 m/piksel), ayni ucgenlerden
++// Her goruntunun saydam pikselleri komsu rengiyle doldurulur (BleedTransparent):
++// mipmap ve dogrusal suzme kenarlarda koyu sacak yapmasin.
+ #pragma once
+ 
+ #include <atomic>
+@@ -59,10 +63,10 @@ struct TerrainImageKeyHash
+ {
+     size_t operator()(const TerrainImageKey& pKey) const
+     {
+-        // karo * (8 seviye) * (1024 parca) * (8 bicim): carpisma yok
++        // karo * (8 seviye) * (32768 parca; seviye 5 = 16384) * (8 bicim): carpisma yok
+         size_t tHash = static_cast<size_t>(SceneryIndex::TileKey(pKey.mWest, pKey.mSouth));
+         tHash = tHash * 8 + static_cast<size_t>(pKey.mLevel);
+-        tHash = tHash * 1024 + static_cast<size_t>(pKey.mChunk);
++        tHash = tHash * 32768 + static_cast<size_t>(pKey.mChunk);
+         return tHash * 8 + static_cast<size_t>(pKey.mStyle);
+     }
+ };
+@@ -86,8 +90,9 @@ enum class TerrainTileState
+ class TerrainStore
+ {
+ public:
+-    static const int kLevelCount = 5;
+-    static const int kDetailLevel = 4;  // DSF ucgenlerinden boyanan yakin zoom seviyesi
++    static const int kLevelCount = 6;
++    static const int kDetailLevel = 4;  // DSF ucgenlerinden boyanan yakin zoom seviyesi (1/32 derece)
++    static const int kFineLevel = 5;    // ayni ucgenlerden daha kucuk parcalar (1/128 derece)
+     static int ImageSize(int pLevel);
+     static int ChunksPerSide(int pLevel);
+ 
+diff --git a/src/gfx/Canvas.cpp b/src/gfx/Canvas.cpp
+index bedcbc4..03905e2 100644
+--- a/src/gfx/Canvas.cpp
++++ b/src/gfx/Canvas.cpp
+@@ -335,7 +335,7 @@ void Canvas::Draw(const OutlinedLines& pLines)
+     Draw(pLines.Fill());
+ }
+ 
+-void Canvas::DrawStatic(const StaticMesh& pMesh, const PointF& pOffset, double pScale)
++void Canvas::DrawStatic(const StaticMesh& pMesh, const PointF& pOffset, double pScale, float pLineWidth)
+ {
+     if (!CanDraw() || pMesh.IsEmpty())
+     {
+@@ -349,7 +349,25 @@ void Canvas::DrawStatic(const StaticMesh& pMesh, const PointF& pOffset, double p
+     const float tScale = static_cast<float>(pScale);
+     Gl::Uniform4(mColorProgram.mTransformLocation, tScale, tScale, pOffset.mX, pOffset.mY);
+     pMesh.BindVertexArray();  // bu baglam icin (gerekirse olusturur)
+-    glDrawArrays(pMesh.GetPrimitive() == Primitive::Lines ? GL_LINES : GL_TRIANGLES, 0, pMesh.VertexCount());
++    if (pMesh.GetPrimitive() != Primitive::Lines)
++    {
++        glDrawArrays(GL_TRIANGLES, 0, pMesh.VertexCount());
++        return;
++    }
++    // Kalin GL_LINES: X-Plane 11 uyumluluk (compatibility) baglaminda calisir.
++    // X-Plane'in degerini bozmamak icin eskisini okuyup geri koyariz.
++    GLfloat tOldWidth = 1.0f;
++    const bool tWide = pLineWidth > 1.0f;
++    if (tWide)
++    {
++        glGetFloatv(GL_LINE_WIDTH, &tOldWidth);
++        glLineWidth(pLineWidth);
++    }
++    glDrawArrays(GL_LINES, 0, pMesh.VertexCount());
++    if (tWide)
++    {
++        glLineWidth(tOldWidth);
++    }
+ }
+ 
+ void Canvas::DrawTextured(const Texture& pTexture, const std::vector<TexturedVertex>& pVertices)
+diff --git a/src/gfx/Canvas.h b/src/gfx/Canvas.h
+index 36b55e0..4a5c1fb 100644
+--- a/src/gfx/Canvas.h
++++ b/src/gfx/Canvas.h
+@@ -61,7 +61,8 @@ public:
+     // pVertices: 3'erli ucgenler (doku koordinatli)
+     void DrawTextured(const Texture& pTexture, const std::vector<TexturedVertex>& pVertices);
+     // GPU'da duran sekli ciz: ekrandaki konum = pOffset + kose * pScale (boxel)
+-    void DrawStatic(const StaticMesh& pMesh, const PointF& pOffset, double pScale);
++    // pLineWidth: Primitive::Lines icin gercek piksel kalinligi (1 = ince; uclarda kose yok)
++    void DrawStatic(const StaticMesh& pMesh, const PointF& pOffset, double pScale, float pLineWidth = 1.0f);
+ 
+ private:
+     struct Program
+diff --git a/src/gfx/GlApi.cpp b/src/gfx/GlApi.cpp
+index efe5ce3..ab60d9e 100644
+--- a/src/gfx/GlApi.cpp
++++ b/src/gfx/GlApi.cpp
+@@ -37,6 +37,7 @@ using Uniform1fFn = void(APIENTRY*)(GLint, float);
+ using Uniform4fFn = void(APIENTRY*)(GLint, float, float, float, float);
+ using IsVertexArrayFn = GLboolean(APIENTRY*)(GLuint);
+ using IsProgramFn = GLboolean(APIENTRY*)(GLuint);
++using GenerateMipmapFn = void(APIENTRY*)(GLenum);
+ 
+ // Yuklenen adresler. Surec boyunca tek bir OpenGL surucusu oldugu icin
+ // global tutulmalari dogal (X-Plane'in butun baglamlari ayni surucuden).
+@@ -71,6 +72,7 @@ struct Functions
+     Uniform4fFn mUniform4f = nullptr;
+     IsVertexArrayFn mIsVertexArray = nullptr;
+     IsProgramFn mIsProgram = nullptr;
++    GenerateMipmapFn mGenerateMipmap = nullptr;
+ };
+ 
+ Functions gFunctions;
+@@ -160,6 +162,7 @@ bool Load(std::string& pOutError)
+     LoadOne("glUniform4f", tF.mUniform4f, tMissing);
+     LoadOne("glIsVertexArray", tF.mIsVertexArray, tMissing);
+     LoadOne("glIsProgram", tF.mIsProgram, tMissing);
++    LoadOne("glGenerateMipmap", tF.mGenerateMipmap, tMissing);
+     if (!tMissing.empty())
+     {
+         pOutError = "OpenGL functions missing: " + tMissing;
+@@ -213,6 +216,11 @@ GLboolean IsProgram(GLuint pProgram)
+     return gFunctions.mIsProgram(pProgram);
+ }
+ 
++void GenerateMipmap(GLenum pTarget)
++{
++    gFunctions.mGenerateMipmap(pTarget);
++}
++
+ void GenBuffers(GLsizei pCount, GLuint* pBuffers)
+ {
+     gFunctions.mGenBuffers(pCount, pBuffers);
+diff --git a/src/gfx/GlApi.h b/src/gfx/GlApi.h
+index d67635c..4519031 100644
+--- a/src/gfx/GlApi.h
++++ b/src/gfx/GlApi.h
+@@ -37,6 +37,8 @@ const GLenum kVertexArrayBinding = 0x85B5;    // GL_VERTEX_ARRAY_BINDING
+ const GLenum kMajorVersion = 0x821B;          // GL_MAJOR_VERSION
+ const GLenum kMinorVersion = 0x821C;          // GL_MINOR_VERSION
+ const GLenum kClampToEdge = 0x812F;           // GL_CLAMP_TO_EDGE
++const GLenum kLinearMipmapLinear = 0x2703;    // GL_LINEAR_MIPMAP_LINEAR (GL 1.1 basligi da tanimlar)
++const GLenum kTextureMaxLevel = 0x813D;       // GL_TEXTURE_MAX_LEVEL
+ 
+ // Fonksiyon adreslerini surucuden alir. Eksik fonksiyon ya da OpenGL < 3.3
+ // ise false doner, nedeni pOutError'a yazilir. Ikinci cagri bir sey yapmaz.
+@@ -56,6 +58,9 @@ unsigned int ContextGeneration(); // baglam her degistiginde bir artar (VAO onbe
+ GLboolean IsVertexArray(GLuint pArray);  // bu ad SU ANKI baglamda bir VAO mu
+ GLboolean IsProgram(GLuint pProgram);    // bu ad su anki baglamda bir shader programi mi
+ 
++// --- Doku ---
++void GenerateMipmap(GLenum pTarget);     // bagli dokunun kucultulmus seviyelerini surucu uretir (GL 3.0)
++
+ // --- Buffer / vertex array ---
+ void GenBuffers(GLsizei pCount, GLuint* pBuffers);
+ void DeleteBuffers(GLsizei pCount, const GLuint* pBuffers);
+diff --git a/src/gfx/Texture.cpp b/src/gfx/Texture.cpp
+index 5657389..9e42d17 100644
+--- a/src/gfx/Texture.cpp
++++ b/src/gfx/Texture.cpp
+@@ -35,14 +35,23 @@ Texture& Texture::operator=(Texture&& pOther) noexcept
+     return *this;
+ }
+ 
+-Texture Texture::FromRgba(int pSize, const uint8_t* pRgba)
++Texture Texture::FromRgba(int pSize, const uint8_t* pRgba, bool pMipmaps)
+ {
+     int tId = 0;
+     XPLMGenerateTextureNumbers(&tId, 1);
+     XPLMBindTexture2d(tId, 0);
+     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, pSize, pSize, 0, GL_RGBA, GL_UNSIGNED_BYTE, pRgba);
+-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++    if (pMipmaps && Gl::IsLoaded())
++    {
++        Gl::GenerateMipmap(GL_TEXTURE_2D);
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, static_cast<GLint>(Gl::kLinearMipmapLinear));
++    }
++    else
++    {
++        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++        glTexParameteri(GL_TEXTURE_2D, Gl::kTextureMaxLevel, 0);  // mipmap yok: tek seviye tam sayilsin
++    }
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, Gl::kClampToEdge);  // komsu karoyla dikis olmasin
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, Gl::kClampToEdge);
