@@ -1,556 +1,167 @@
-=== PARCA 5/5 === icerik: src/ScreenState.cpp, src/ScreenState.h, tests/tests.cpp, CLAUDE.md, resources/harita_ikon.png
-##### DOSYA: src/ScreenState.cpp
-// ScreenState.cpp
-#include "ScreenState.h"
-
-#include "GLInclude.h"
-#include "Log.h"
-
-namespace Screen {
-
-namespace {
-bool g_has = false;
-Affine2D g_boxelToPixel;
-Affine2D g_pixelToBoxel;
-int g_framebuffer = -1;
-bool g_warned = false;
-}  // namespace
-
-void CaptureWindowTransform(bool readFramebuffer) {
-    float mv[16], pr[16];
-    GLint vp[4];
-    glGetFloatv(GL_MODELVIEW_MATRIX, mv);
-    glGetFloatv(GL_PROJECTION_MATRIX, pr);
-    glGetIntegerv(GL_VIEWPORT, vp);
-    int viewport[4] = {vp[0], vp[1], vp[2], vp[3]};
-
-    Affine2D m, inv;
-    if (!AffineFromGL(mv, pr, viewport, &m) || !Invert(m, &inv)) {
-        if (!g_warned) {
-            Log("UYARI: pencere matrisi okunamadi (2B degil)");
-            g_warned = true;
-        }
-        return;
-    }
-    g_boxelToPixel = m;
-    g_pixelToBoxel = inv;
-    g_has = true;
-
-    if (readFramebuffer) {
-        GLint fb = -1;
-        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fb);
-        while (glGetError() != GL_NO_ERROR) {}  // desteklenmiyorsa olusan hatayi temizle
-        g_framebuffer = fb;
-    }
-}
-
-bool HasWindowTransform() { return g_has; }
-
-bool BoxelToPixel(double bx, double by, double* px, double* py) {
-    if (!g_has) return false;
-    g_boxelToPixel.Apply(bx, by, px, py);
-    return true;
-}
-
-bool PixelRectToBoxel(const RectD& pixels, RectD* boxels) {
-    if (!g_has) return false;
-    *boxels = TransformRectBBox(g_pixelToBoxel, pixels);
-    return true;
-}
-
-const Affine2D& BoxelToPixelAffine() { return g_boxelToPixel; }
-
-int WindowFramebuffer() { return g_framebuffer; }
-
-}  // namespace Screen
-##### SON: src/ScreenState.cpp
-
-##### DOSYA: src/ScreenState.h
-// ScreenState.h
-// XPLM pencerelerinin koordinat sistemi (boxel) ile OpenGL pikselleri
-// arasindaki donusumu tutar.
-//
-// Bu donusumu X-Plane bize dogrudan vermiyor. Kendi pencerelerimiz cizilirken
-// OpenGL matrisleri "boxel -> ekran" seklinde kurulu oluyor; o an matrisleri
-// okuyup sakliyoruz. UI olcekleme (%100, %150...) bu sayede kendiliginden
-// hesaba katiliyor.
-#pragma once
-
-#include "ScreenMath.h"
-
-namespace Screen {
-
-// Bir XPLM penceresinin draw callback'i icinde cagrilmali
-void CaptureWindowTransform(bool readFramebuffer);
-
-bool HasWindowTransform();
-
-// boxel <-> piksel
-bool BoxelToPixel(double bx, double by, double* px, double* py);
-bool PixelRectToBoxel(const RectD& pixels, RectD* boxels);
-
-const Affine2D& BoxelToPixelAffine();
-int WindowFramebuffer();  // teshis: pencere cizilirken bagli framebuffer (-1 = okunmadi)
-
-}  // namespace Screen
-##### SON: src/ScreenState.h
-
-##### DOSYA: tests/tests.cpp
-// tests.cpp
-// X-Plane OLMADAN calisan testler: koordinat matematigi, cografi hesaplar,
-// cizim modeli. X-Plane'in harita ve pencere cizerken kurdugu OpenGL
-// matrisleri farkli senaryolarla taklit edilir (UI olcek, viewport, donme).
-//
-// Derleme (ornek): g++ -std=c++17 -Isrc tests/tests.cpp src/Geo.cpp
-//                  src/ScreenMath.cpp src/Drawings.cpp -o tests
-#include <cmath>
-#include <cstdio>
-#include <vector>
-
-#include "../src/Drawings.h"
-#include "../src/Geo.h"
-#include "../src/ScreenMath.h"
-
-// Log.cpp yerine: XPLMDebugString taklidi
-extern "C" void XPLMDebugString(const char*) {}
-#include <cstdarg>
-void Log(const char*, ...) {}
-
-static int g_fail = 0, g_pass = 0;
-#define CHECK(cond, ...)                                         \
-    do {                                                         \
-        if (cond) {                                              \
-            ++g_pass;                                            \
-        } else {                                                 \
-            ++g_fail;                                            \
-            std::printf("HATA %s:%d: ", __FILE__, __LINE__);     \
-            std::printf(__VA_ARGS__);                            \
-            std::printf("\n");                                   \
-        }                                                        \
-    } while (0)
-
-static bool Near(double a, double b, double eps) { return std::fabs(a - b) <= eps; }
-
-// ---- OpenGL matris yardimcilari (sutun oncelikli) ----
-struct Mat4 { float m[16]; };
-static Mat4 Identity() { Mat4 r{}; r.m[0] = r.m[5] = r.m[10] = r.m[15] = 1; return r; }
-static Mat4 Mul(const Mat4& a, const Mat4& b) {
-    Mat4 r{};
-    for (int c = 0; c < 4; ++c)
-        for (int row = 0; row < 4; ++row) {
-            float s = 0;
-            for (int k = 0; k < 4; ++k) s += a.m[k * 4 + row] * b.m[c * 4 + k];
-            r.m[c * 4 + row] = s;
-        }
-    return r;
-}
-static Mat4 Ortho(double l, double r, double b, double t) {
-    Mat4 o = Identity();
-    o.m[0] = float(2 / (r - l));
-    o.m[5] = float(2 / (t - b));
-    o.m[10] = -1;
-    o.m[12] = float(-(r + l) / (r - l));
-    o.m[13] = float(-(t + b) / (t - b));
-    return o;
-}
-static Mat4 Translate(double x, double y) { Mat4 t = Identity(); t.m[12] = float(x); t.m[13] = float(y); return t; }
-static Mat4 Scale(double s) { Mat4 t = Identity(); t.m[0] = t.m[5] = float(s); return t; }
-static Mat4 Rotate(double deg) {
-    double a = deg * 3.14159265358979 / 180;
-    Mat4 t = Identity();
-    t.m[0] = float(std::cos(a)); t.m[1] = float(std::sin(a));
-    t.m[4] = float(-std::sin(a)); t.m[5] = float(std::cos(a));
-    return t;
-}
-// Gercek OpenGL hattinin yaptigi: nokta -> clip -> NDC -> piksel
-static void GLToPixel(const Mat4& mv, const Mat4& pr, const int vp[4], double x, double y, double* px, double* py) {
-    Mat4 m = Mul(pr, mv);
-    double cx = m.m[0] * x + m.m[4] * y + m.m[12];
-    double cy = m.m[1] * x + m.m[5] * y + m.m[13];
-    double cw = m.m[3] * x + m.m[7] * y + m.m[15];
-    *px = vp[0] + (cx / cw + 1) * 0.5 * vp[2];
-    *py = vp[1] + (cy / cw + 1) * 0.5 * vp[3];
-}
-
-// ---- Senaryo: X-Plane penceresi + harita ----
-struct Scenario {
-    const char* name;
-    double uiScale;         // UI olcek (piksel / boxel)
-    int winW, winH;         // ana pencere, piksel
-    Mat4 mapMV, mapPR;      // harita cizilirken matrisler
-    int mapVP[4];           // harita cizilirken viewport
-    RectD bounds;           // haritanin gorunen alani (harita birimi)
-    RectD expectPixels;     // haritanin ekrandaki gercek dikdortgeni
-};
-
-static void RunScenario(const Scenario& s) {
-    // Pencere cizimi: boxel koordinatlari, tum pencere viewport
-    int winVP[4] = {0, 0, s.winW, s.winH};
-    Mat4 winMV = Identity();
-    Mat4 winPR = Ortho(0, s.winW / s.uiScale, 0, s.winH / s.uiScale);
-
-    Affine2D boxelToPixel, mapToPixel, pixelToBoxel, pixelToMap;
-    CHECK(AffineFromGL(winMV.m, winPR.m, winVP, &boxelToPixel), "%s: pencere matrisi", s.name);
-    CHECK(AffineFromGL(s.mapMV.m, s.mapPR.m, s.mapVP, &mapToPixel), "%s: harita matrisi", s.name);
-    CHECK(Invert(boxelToPixel, &pixelToBoxel) && Invert(mapToPixel, &pixelToMap), "%s: ters", s.name);
-
-    // 1) Afin donusum gercek OpenGL hattiyla ayni sonucu veriyor mu?
-    for (double u = s.bounds.left; u <= s.bounds.right; u += s.bounds.Width() / 4) {
-        for (double v = s.bounds.bottom; v <= s.bounds.top; v += s.bounds.Height() / 4) {
-            double gx, gy, ax, ay;
-            GLToPixel(s.mapMV, s.mapPR, s.mapVP, u, v, &gx, &gy);
-            mapToPixel.Apply(u, v, &ax, &ay);
-            CHECK(Near(gx, ax, 0.05) && Near(gy, ay, 0.05), "%s: harita->piksel (%.1f,%.1f) vs (%.1f,%.1f)",
-                  s.name, gx, gy, ax, ay);
-        }
-    }
-
-    // 2) Haritanin ekrandaki dikdortgeni (donuk degilse) dogru mu?
-    RectD px = TransformRectBBox(mapToPixel, s.bounds);
-    if (!HasRotation(mapToPixel)) {
-        CHECK(Near(px.left, s.expectPixels.left, 0.5) && Near(px.right, s.expectPixels.right, 0.5) &&
-                  Near(px.bottom, s.expectPixels.bottom, 0.5) && Near(px.top, s.expectPixels.top, 0.5),
-              "%s: piksel dikdortgen (%.1f,%.1f,%.1f,%.1f)", s.name, px.left, px.top, px.right, px.bottom);
-    }
-
-    // 3) Boxel dikdortgeni: piksel / uiScale olmali
-    RectD bx = TransformRectBBox(pixelToBoxel, s.expectPixels);
-    CHECK(Near(bx.left, s.expectPixels.left / s.uiScale, 0.01) && Near(bx.top, s.expectPixels.top / s.uiScale, 0.01),
-          "%s: boxel dikdortgen", s.name);
-
-    // 4) Tiklama zinciri: harita birimindeki bir nokta ekranda nereye
-    //    dusuyorsa oraya (boxel) tiklayinca ayni harita birimine donmeli
-    for (int i = 0; i < 25; ++i) {
-        double u = s.bounds.left + s.bounds.Width() * ((i % 5) + 0.5) / 5;
-        double v = s.bounds.bottom + s.bounds.Height() * ((i / 5) + 0.5) / 5;
-        double gx, gy;
-        GLToPixel(s.mapMV, s.mapPR, s.mapVP, u, v, &gx, &gy);   // ekranda nerede
-        int clickX = int(std::lround(gx / s.uiScale));          // fare boxel olarak (tamsayi)
-        int clickY = int(std::lround(gy / s.uiScale));
-
-        double ppx, ppy, mu, mv;
-        boxelToPixel.Apply(clickX, clickY, &ppx, &ppy);  // Overlay::HandleMapClick ile ayni adimlar
-        pixelToMap.Apply(ppx, ppy, &mu, &mv);
-
-        // Boxel tamsayi oldugu icin en fazla yarim boxel hata beklenir
-        double unitsPerBoxel = s.uiScale / std::sqrt(std::fabs(mapToPixel.a * mapToPixel.d - mapToPixel.b * mapToPixel.c));
-        double err = std::hypot(mu - u, mv - v) / unitsPerBoxel;
-        CHECK(err <= 0.75, "%s: tiklama hatasi %.3f boxel", s.name, err);
-    }
-}
-
-static void TestScreenMath() {
-    // A) Viewport tum pencere, harita matrisi piksele olcekliyor, UI %150
-    {
-        Scenario s{};
-        s.name = "A: tam viewport, %150";
-        s.uiScale = 1.5;
-        s.winW = 2560; s.winH = 1440;
-        s.bounds = {-50000, 30000, 70000, -50000};  // sol, ust, sag, alt (harita birimi)
-        s.expectPixels = {600, 1100, 1800, 300};
-        double k = 1200.0 / 120000.0;  // piksel / harita birimi
-        s.mapPR = Ortho(0, 2560, 0, 1440);
-        s.mapMV = Mul(Translate(600, 300), Mul(Scale(k), Translate(50000, 50000)));
-        int vp[4] = {0, 0, 2560, 1440};
-        for (int i = 0; i < 4; ++i) s.mapVP[i] = vp[i];
-        RunScenario(s);
-    }
-    // B) Viewport sadece harita alani, projeksiyon dogrudan harita birimi, UI %100
-    {
-        Scenario s{};
-        s.name = "B: harita viewport, %100";
-        s.uiScale = 1.0;
-        s.winW = 1920; s.winH = 1080;
-        s.bounds = {1000, 9000, 9000, 3000};
-        s.expectPixels = {400, 900, 1200, 300};
-        s.mapPR = Ortho(1000, 9000, 3000, 9000);
-        s.mapMV = Identity();
-        int vp[4] = {400, 300, 800, 600};
-        for (int i = 0; i < 4; ++i) s.mapVP[i] = vp[i];
-        RunScenario(s);
-    }
-    // C) Donuk harita (track-up 30 derece), UI %125
-    {
-        Scenario s{};
-        s.name = "C: donuk harita 30 derece, %125";
-        s.uiScale = 1.25;
-        s.winW = 1920; s.winH = 1080;
-        s.bounds = {-1000, 1000, 1000, -1000};
-        s.expectPixels = {660, 840, 1260, 240};  // sadece 3. adimda kullanilir
-        s.mapPR = Ortho(0, 1920, 0, 1080);
-        s.mapMV = Mul(Translate(960, 540), Mul(Rotate(30), Scale(0.3)));
-        int vp[4] = {0, 0, 1920, 1080};
-        for (int i = 0; i < 4; ++i) s.mapVP[i] = vp[i];
-        RunScenario(s);
-        Affine2D m;
-        AffineFromGL(s.mapMV.m, s.mapPR.m, s.mapVP, &m);
-        CHECK(HasRotation(m), "C: donme algilanmali");
-    }
-
-    // Perspektif matris reddedilmeli
-    {
-        Mat4 pr = Identity();
-        pr.m[11] = -1; pr.m[15] = 0;  // perspektif
-        Mat4 mv = Identity();
-        int vp[4] = {0, 0, 100, 100};
-        Affine2D a;
-        CHECK(!AffineFromGL(mv.m, pr.m, vp, &a), "perspektif reddedilmeli");
-    }
-
-    // Compose / Invert
-    {
-        Affine2D a; a.a = 2; a.b = 0.5; a.c = -0.3; a.d = 1.5; a.tx = 10; a.ty = -4;
-        Affine2D inv, id;
-        CHECK(Invert(a, &inv), "ters alinmali");
-        id = Compose(inv, a);
-        CHECK(Near(id.a, 1, 1e-12) && Near(id.d, 1, 1e-12) && Near(id.b, 0, 1e-12) && Near(id.c, 0, 1e-12) &&
-                  Near(id.tx, 0, 1e-9) && Near(id.ty, 0, 1e-9),
-              "A^-1 * A = birim");
-    }
-
-    // Kesisim
-    {
-        RectD a{0, 100, 100, 0}, b{50, 150, 150, 50}, o;
-        CHECK(IntersectRect(a, b, &o) && o.left == 50 && o.top == 100 && o.right == 100 && o.bottom == 50, "kesisim");
-        RectD c{200, 300, 300, 200};
-        CHECK(!IntersectRect(a, c, &o), "kesismeyen");
-    }
-}
-
-static double TriArea(const std::vector<LatLon>& p, const std::vector<int>& t) {
-    double s = 0;
-    for (size_t i = 0; i + 2 < t.size(); i += 3) {
-        const LatLon &a = p[t[i]], &b = p[t[i + 1]], &c = p[t[i + 2]];
-        s += std::fabs((b.lon - a.lon) * (c.lat - a.lat) - (c.lon - a.lon) * (b.lat - a.lat)) / 2;
-    }
-    return s;
-}
-static double PolyArea(const std::vector<LatLon>& p) {
-    double s = 0;
-    for (size_t i = 0; i < p.size(); ++i) {
-        const LatLon &a = p[i], &b = p[(i + 1) % p.size()];
-        s += a.lon * b.lat - b.lon * a.lat;
-    }
-    return std::fabs(s) / 2;
-}
-
-static void TestGeo() {
-    LatLon ltfm{41.2620, 28.7420}, ltac{40.1281, 32.9951};
-    double d = DistanceNm(ltfm, ltac);
-    CHECK(d > 200 && d < 210, "LTFM-LTAC mesafe %.1f NM (gercek ~380 km = ~205 NM)", d);
-    CHECK(Near(DistanceNm({0, 0}, {0, 1}), 60.04, 0.1), "ekvatorda 1 derece ~60 NM");
-
-    LatLon mid = GreatCircleInterpolate(ltfm, ltac, 0.5);
-    CHECK(Near(DistanceNm(ltfm, mid), d / 2, 0.01), "orta nokta");
-
-    std::vector<LatLon> dense;
-    DensifySegment(ltfm, ltac, 5.0, dense);
-    CHECK(dense.size() >= 41 && dense.size() <= 42, "5 NM parcalara bolme: %d", (int)dense.size());
-    CHECK(Near(dense[0].lat, ltfm.lat, 1e-12), "ilk nokta a");
-    std::vector<LatLon> shortSeg;
-    DensifySegment(ltfm, {41.27, 28.75}, 5.0, shortSeg);
-    CHECK(shortSeg.size() == 1, "kisa segment bolunmez");
-
-    // Kare
-    std::vector<LatLon> sq = {{41, 29}, {41, 30}, {42, 30}, {42, 29}};
-    std::vector<int> t;
-    CHECK(TriangulatePolygon(sq, t) && t.size() == 6, "kare 2 ucgen");
-    CHECK(Near(TriArea(sq, t), PolyArea(sq), 1e-9), "kare alan");
-
-    // Saat yonunde L sekli (icbukey)
-    std::vector<LatLon> L = {{0, 0}, {2, 0}, {2, 1}, {1, 1}, {1, 2}, {0, 2}};
-    CHECK(TriangulatePolygon(L, t) && t.size() == 12, "L 4 ucgen");
-    CHECK(Near(TriArea(L, t), PolyArea(L), 1e-9), "L alan %.3f vs %.3f", TriArea(L, t), PolyArea(L));
-    std::vector<LatLon> Lrev(L.rbegin(), L.rend());
-    CHECK(TriangulatePolygon(Lrev, t) && Near(TriArea(Lrev, t), PolyArea(Lrev), 1e-9), "ters yon L");
-
-    // Kendini kesen (papyon)
-    std::vector<LatLon> bow = {{0, 0}, {1, 1}, {1, 0}, {0, 1}};
-    CHECK(!TriangulatePolygon(bow, t), "papyon reddedilmeli");
-
-    // Ayni dogru uzerinde kose
-    std::vector<LatLon> col = {{0, 0}, {0, 1}, {0, 2}, {1, 2}, {1, 0}};
-    CHECK(TriangulatePolygon(col, t) && Near(TriArea(col, t), PolyArea(col), 1e-9), "dogrusal kose");
-
-    // Dogru (alansiz)
-    std::vector<LatLon> line = {{0, 0}, {0, 1}, {0, 2}};
-    CHECK(!TriangulatePolygon(line, t), "alansiz reddedilmeli");
-}
-
-static void TestDrawings() {
-    using namespace Drawings;
-    Clear();
-    SetMode(Mode::Pan);
-    AddVertex({1, 1});
-    CHECK(ShapeCount() == 0, "gezin modunda ekleme yok");
-
-    SetMode(Mode::Point);
-    AddVertex({1, 1});
-    AddVertex({2, 2});
-    CHECK(ShapeCount() == 2 && Shapes()[1].number == 2, "iki nokta P1 P2");
-
-    SetMode(Mode::Route);
-    AddVertex({0, 0});
-    CHECK(Current() && Current()->pts.size() == 1, "rota basladi");
-    SetMode(Mode::Region);  // 1 koseli rota atilmali
-    CHECK(ShapeCount() == 2 && !Current(), "1 koseli rota atildi");
-
-    AddVertex({0, 0});
-    AddVertex({0, 1});
-    AddVertex({1, 1});
-    Finish();
-    CHECK(ShapeCount() == 3 && Shapes()[2].kind == ShapeKind::Region && Shapes()[2].triangles.size() == 3,
-          "bolge B1 ucgenlendi");
-
-    SetMode(Mode::Route);
-    AddVertex({0, 0});
-    AddVertex({0, 1});
-    AddVertex({0, 2});
-    Undo();
-    CHECK(Current() && Current()->pts.size() == 2, "geri al: kose");
-    Finish();
-    CHECK(ShapeCount() == 4 && Shapes()[3].number == 1 && Shapes()[3].pts.size() == 2, "rota R1");
-    Undo();
-    CHECK(ShapeCount() == 3, "geri al: sekil");
-    AddVertex({5, 5});
-    AddVertex({5, 6});
-    Finish();
-    CHECK(Shapes()[3].number == 1, "numara geri alinca tekrar kullanilir");
-
-    Clear();
-    CHECK(ShapeCount() == 0 && !Current(), "temizle");
-    SetMode(Mode::Pan);
-}
-
-int main() {
-    TestScreenMath();
-    TestGeo();
-    TestDrawings();
-    std::printf("%d test gecti, %d hata\n", g_pass, g_fail);
-    return g_fail == 0 ? 0 : 1;
-}
-##### SON: tests/tests.cpp
-
-##### DOSYA: CLAUDE.md
-# X-Plane Harita Plugini — Proje Notu
-
-## Amaç
-X-Plane 11 içinde, Kaşif / OSM / dış navdata kullanmadan, sadece X-Plane'in
-kendi verisi + OpenGL ile harita işlerinin ne kadarının yapılabildiğini
-araştırmak (AR-GE). Hedef: haritada görülen pist, navaid, arazi simülatördekiyle
-birebir aynı olsun.
-
-İstenen yetenekler: pan/zoom, rota çizimi, haritaya tıklayıp nokta ve bölge
-işaretleme, harita etrafında butonlarla yönetim.
-
-## Çalışma şekli (önemli)
-- Kullanıcı X-Plane plugin geliştirmeye yeni başlıyor ve kodu ANLAYARAK
-  ilerlemek istiyor.
-- Her seferinde tek küçük adım: az kod, her satırın ne yaptığı açıklanmış.
-- Büyük, hazır kod blokları verme. Bir adım derlenip X-Plane'de test
-  edilmeden sonrakine geçme.
-- Açıklamalar Türkçe.
-
-## Sabitler
-- Simülatör: X-Plane 11 (SDK 3.0.x, XPLM300/301), Windows, 64-bit.
-- Harita ayrı bir uygulama değil, X-Plane içinde çalışacak.
-- Plugin dili: C++, derleme: CMake + Visual Studio 2022.
-- Ekipte hazır bir apt.dat parse motoru var; yeniden yazılmayacak.
-- SDK yolu: `-DXPSDK=<klasör>` ile verilir (varsayılan `C:/dev/XPSDK`).
-  Sadece XPLM200..XPLM301 tanımlı: XP12'ye özel API kullanılırsa derleme hata verir.
-- Kurulum yeri: `X-Plane 11/Resources/plugins/HaritaPlugin/64/win.xpl`.
-- Kullanıcının X-Plane kurulum yolunu bilmiyoruz; gerekirse sor.
-
-## Şimdiye kadar öğrenilenler
-- X-Plane'in haritası diskte hazır bir görüntü değil; X-Plane onu kendi
-  dosyalarından (DSF sahne + apt.dat + nav verisi) anlık çiziyor.
-- SDK, harita görüntüsünü veya çizim motorunu başka pencereye vermiyor.
-- XPLMMap API ile X-Plane'in KENDİ harita penceresine katman eklenebilir:
-  zemin, zoom, pan, havalimanları, pistler, navaid/fix/havayolları, FMS rotası
-  X-Plane'den hazır gelir. Biz üstüne OpenGL ile çizeriz.
-- `XPLMMapProject` / `XPLMMapUnproject` lat/lon <-> harita koordinatı verir.
-- XPLMMap katmanları fare tıklaması ALMAZ. Denenecek fikir: çizim callback'inde
-  OpenGL matrisleri + `XPLMGetMouseLocationGlobal` ile imlecin lat/lon'unu
-  hesaplamak; "tıklama" yerine bir klavye komutuyla nokta eklemek.
-- Bu yetmezse plan B: kendi pencere (`XPLMCreateWindowEx`) + zemini DSF'ten
-  offline üretmek (DSFTool / DSFLib). Şimdilik bu yola girilmiyor.
-- XP11 haritasının yaklaşma prosedürlerini kendiliğinden çizip çizmediği
-  bilinmiyor; testte bakılacak.
-
-## Durum (sürüm 0.2)
-- Kullanıcı tüm planın tek seferde yazılmasını istedi; sürüm 0.2 yazıldı.
-  Dosya görevleri ve test listesi README.md'de.
-- Tasarım: XPLMMap katmanı çizer; katmanın draw callback'i OpenGL matrisini
-  ve `bounds`'u kaydeder -> haritanın ekrandaki dikdörtgeni hesaplanır
-  (scissor kutusu varsa onunla kesişim). Bu dikdörtgene her karede
-  görünmez XPLM penceresi (ClickWindow) oturtulur, sadece işaretleme
-  modunda görünür (X-Plane tıklama geçirmeyi önermiyor). Buton paneli
-  haritanın soluna/sağına yapışır. Boxel<->piksel dönüşümü kendi
-  pencerelerimiz çizilirken okunur (UI ölçek otomatik).
-- Tıklama lat/lon'a bir sonraki harita çiziminde çevrilir
-  (XPLMMapUnproject sadece harita callback'i içinde geçerli).
-- X-Plane'siz testler geçiyor (tests/tests.cpp: matris senaryoları,
-  UI ölçek, dönük harita, üçgenleme, çizim modeli).
-- MinGW ile gerçek SDK'ya karşı win.xpl derlendi; MSVC ile derlenmedi.
-- X-Plane içinde HENÜZ TEST EDİLMEDİ.
-
-## Sıradaki
-1. [ ] Kullanıcı README'deki 18 maddelik test listesini X-Plane'de uygulasın
-2. [ ] Kayma varsa teşhis modu Log.txt `TESHIS` satırlarıyla düzelt
-3. [ ] Bulguları rapora işle (kullanıcının xplmap_notes.txt notları +
-       Claude Docs raporu): neler doğrulandı / denenecek
-4. [ ] Sonra: çizimleri kaydet/yükle, kendi DB'den rota çizme
-
-## İlgili
-- Ekip raporu (Claude Docs): "X-Plane Harita Plugini: Neler Yapılabilir,
-  Neler Yapılamaz"
-##### SON: CLAUDE.md
-
-##### DOSYA (BASE64): resources/harita_ikon.png
-# Asagidaki metni harita_ikon.b64 olarak kaydet, sonra cevir:
-#   Windows (PowerShell):
-#     [IO.File]::WriteAllBytes("harita_ikon.png", [Convert]::FromBase64String((Get-Content harita_ikon.b64 -Raw)))
-#   veya cmd:  certutil -decode harita_ikon.b64 harita_ikon.png
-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
-fZr/Lxtu7pxRWRkCAAAAAElFTkSuQmCC
-##### SON: resources/harita_ikon.png
-
+# 0.15 Düzeltme Günlüğü (Scenery zemin mozaiği + yakın zoom ayarları)
+
+Durum tarihi: 2026-11-06. Bu dosya, 0.15'te yapılan teşhisleri, kod
+değişikliklerini (hangi dosyada, ne, neden, nasıl), ölçümleri ve denge
+kısımlarını toplar. Mimari genel bakış `MIMARI.md`'de, kullanım `README.md`'de.
+
+## 1. Sorun: Scenery modunda zemin "üçgen mozaik" gibi görünmesi
+
+### Bulgu / teşhis
+- DSF'te arazi türü **üçgen başına** atanır; biz her üçgeni tek düz renkle
+  boyiyorduk. Renk kontrastı yüksek sınıflarda (şehir grisi ↔ orman yeşili,
+  kar beyazı) üçgenler keskin mozaik gibi göründü.
+- Önceki hipotez olan "kenar (border) patch'leri farklı boyanıyor" iddiası
+  **çürütüldü**: `dsf_info` aracına yama bayrağı × düzlem sayısı dökümü
+  eklendi; kenar patch'i yok (bayrak 0 olan üçgen yok), alfa düzlemli havuz
+  yok, fiziksel 5/7 düzlem + overlay 7 düzlem. Sorun verinin kendisinde
+  değil, düz renkle keskin kenarla boyamamızdaydı. Bu teşhis araçları
+  (`DsfTriangle::mPlaneCount`, `dsf_info` dökümü) 0.14'te eklenmişti, duruyor.
+
+### Çözüm 1: Renk paleti v2 (`src/data/TerrainClasses.h/.cpp`)
+- **Ne:** `kDefaultColors` yenilendi — bitki örtüsü ailesinin (orman, çalılık,
+  çayır, tarım ...) parlaklık aralığı daraltıldı; komşu sınıflar arası kontrast
+  düştü, böylece mozaik daha az göze battı. Su ve kar/buz renkleri aynı.
+- **Neden:** Mozaik görünümünün bir kaynağı renk kontrastıydı; X-Plane'in
+  koyu arayüzüne uygun soluk tonlar korunarak aralık daraltıldı.
+- **Sürümleme:** `TerrainPalette::kPaletteVersion = 2` eklendi. `Load()`
+  dosyadaki `[palette] version < 2` ise **dosyadaki renkleri yok sayar**
+  (yeni varsayılanlar kalır) ve `Plugin.cpp` içindeki `LoadTerrainColors`
+  paleti yeniden Save edip Log'a
+  `terrain colors updated to palette version 2` yazar. Kullanıcının
+  `shading` ayarı korunur; `[palette] version` satırı elle düzenlenmez.
+- **Yeni ayar:** `[blend] meters` (varsayılan 150, en fazla 1000, 0 = kapalı).
+
+### Çözüm 2: Metre ölçülü yumuşak geçiş — yeni dosya `src/data/LandColorField.h/.cpp`
+- **Ne:** Kara sınıflarının renklerini, erimi **metreden piksele** çevirerek
+  karıştıran normalize kutu bulanıklığı (`PlanLandBlend` → plan;
+  `Add` → kara örneklerini havuza yaz; `Blur` → 3 kutu geçişi ≈ Gaussian;
+  `ColorAt` → çift doğrusal okuma).
+- **Neden böyle:**
+  - **Normalize evrişim:** renk ve kara ağırlığı aynı çekirdekle
+    bulanıklaştırılıp bölünür. Böylece yalnız kara renkleri karışır; su
+    rengine çekilmez, **kıyı keskin kalır**, kara/su kapsama oranı
+    bulanıklaştırılmaz (gölgeleme için ayrıca sayılmaya devam eder).
+  - **Metre ölçüsü:** erim `piksel boyu (m)` ile piksele çevrilir; boylamda
+    cos(enlem) ile düzeltilir. Böylece aynı ayar her enlemde aynı yerdeki
+    boyuyla yumuşatır.
+  - **Gölge en sonra:** yumuşatma yalnız kara rengine uygulanır; kabartma
+    gölgesi filtreden sonra eklendiği için rölyef netliği bozulmaz.
+  - **Pay (pad):** dokular kenarları aşan payla üretilip kırpılır; komşu
+    1/32° parçalar arasında dikiş oluşmaz (parça kenarı = ızgara çizgisi
+    sorunu).
+  - **Veri yok:** havuza örnek gelmeyen yerde `ColorAt` false döner; kendi
+    sınıf rengi kullanılır (karo dışı, deniz DSF'i olmayan karolar).
+- **Bağlantılar:** `TerrainRaster::BuildImage` (seviye 0–3) ve
+  `BuildDetailImage` (seviye 4–5) yeniden yazıldı; plan boşsa (erim küçükse)
+  kod eski davranışa döner, VFR/IFR modlarında filtre hiç kurulmaz.
+  Disk önbelleği sürümü değişmedi (renkler her açılışta yeniden üretilir).
+
+## 2. Bulgular (süre ölçümü) ve ayar kolunun gerçeğe çekilmesi
+
+Geçici benchmark (depoda değil; `+58-135.dsf`, 206 bin üçgen, i7/RTX makine):
+
+| Seviye | hedef | erim 150 m (sınırsız) | kMaxReachCells 32 | kMaxReachCells 8 |
+|---|---|---|---|---|
+| 3 (~27 m/px) | < 15 ms | +112 ms | +112 ms | **+72 ms** |
+| 4 (~3.4 m/px) | < 40 ms | +51 ms | +45 ms | **+45 ms** |
+| 5 (~0.85 m/px) | < 60 ms | +76 ms | +77 ms | **+77 ms** |
+
+- **Bulgu:** maliyetin çoğu bulanıklığın kendisinde değil, piksel başına çift
+  doğrusal `ColorAt` okuması ve paylı tuval dolumunda. Bu yüzden rehberin
+  önerdiği `kMaxReachCells = 32` bile hedeflere yetmedi; hücre kabalığı
+  blur'u küçültüyor ama piksel okumasını değiştirmiyor.
+- **Karar:** `kMaxReachCells = 8` (aynı mekanizmanın tuning'i; kalite farkı
+  görüntülerde ayırt edilemez, bellek de küçülür). Kalan taşma arka plan
+  işçi thread'inde doku başına bir kez ödenir — FPS'i doğrudan etkilemez;
+  istenirse ileride `ColorAt`/`BoxPass` optimize edilebilir.
+
+## 3. Sorun: X-Plane testinde yakın zoomda aşırı bulanıklık
+
+Kullanıcı geri bildirimi: kara/su sınırları net ve iyi; ama havalimanı
+ayrıntılarının göründüğü zoom'larda (13.5–15) çevre zemin "aşırı bulanık".
+
+### Teşhis
+- Erim sabit **150 m** olduğu için yakın zoomda ekran pikseli cinsinden
+  büyüyordu: z13.5'te ~30 ekran pikseli, z15'te ~140 ekran pikseli. Yani
+  aynı ayar, zoom arttıkça "odak kayması" gibi görünüyordu. DSF verisinin
+  yakın plan için tasarlanmaması da temel sınır (üçgen başına sınıf verisi;
+  X-Plane'in kendi haritası arazi sınıflarını hiç boyamaz).
+
+### Düzeltme: piksel tavanı (`src/data/LandColorField.cpp`)
+- **Ne:** `PlanLandBlend` artık erimi **24 dokü pikselle** sınırılar
+  (`kMaxReachPixels`). `[blend] meters` üst sınır olmayı sürdürür; hangisi
+  küçükse o geçerli.
+- **Etki:** seviye 3'te (uzak zoom) erim zaten 5.5 piksel olduğu için hiçbir
+  şey değişmedi (Gustavus/Juneau orta zoom yumuşaması aynen korundu).
+  Yakın seviyelerde erim 150 m yerine 24 piksel oldu: seviye 4'te ~82 m,
+  seviye 5'te ~20 m — üçgen kenarları yumuşak ama detay bulanık değil.
+- **Denge:** 16 px denendi → Juneau z14'te kar/buz üçgenlerinin kenarları
+  yeniden keskinleşti (beyaz-yeşil kontrastı yüksek). 24 px üç bölgede
+  (KSEA z13.5, KSEA z15, Juneau z14) en dengeli görüntüyü verdi.
+  **Ayar kolu:** yakın zoom yumuşaklığı ↔ orta zoom üçgen kenarlığı bu tek
+  sabitle ayarlanır; `[blend] meters` ise artık yalnız erimin piksel
+  sınırının altında kaldığı uzak seviyelerde belirleyici.
+
+## 4. Sorun: gereksiz yakın zoom + havalimanı nesneleri geç görünme
+
+Kullanıcı istekleri: (a) son 3 tekerlek kademesi engellensin, (b) PAPI/VASI
+ve kenar taksi ışıkları 1 kademe, kapılar 2 kademe erken görünsün,
+(c) benzeri "geç görünen" nesneler de biraz erken görünsün, (d) helipad'ler
+1-2 kademe erken görünsün. Tekerlek kademesi 0.5 zoom.
+
+### Düzeltmeler
+| Dosya | Ne değişti | Eskiden | Şimdi |
+|---|---|---|---|
+| `src/MapView.h` | `kMaxZoom = 16.5` | 18.0 | son 3 kademe kapalı |
+| `src/layers/AirportObjectsLayer.cpp` | `kStartMinZoom` (kapı/kalkış okları) | 15.0 | **14.0** |
+| aynı | `kStartLabelMinZoom` (kapı adları) | 16.5 | 15.5 |
+| aynı | `kLightMinZoom` (PAPI/VASI) | 15.0 | **14.5** |
+| aynı | `kLampMinZoom` (taksi kenar/orta hat ışıkları) | 15.0 | **14.5** |
+| aynı | `kSignMinZoom` (tabelalar) | 16.0 | 15.5 |
+| aynı | `kHelipadMinZoom` | 13.0 | **12.5** |
+| aynı | `kBeaconMinZoom` | 13.0 | 12.5 |
+| aynı | `kWindsockMinZoom` (rüzgâr tulumu) | 14.0 | 13.5 |
+| `src/layers/AirportLayer.cpp` | `kHelipadDetailZoom` (eş zamanlı tutuldu) | 13.0 | 12.5 |
+| `src/layers/AirportSurfaceLayer.cpp` | `kLineMinZoom` (pist/taksi boyalı çizgileri) | 14.0 | 13.5 |
+| `src/layers/TaxiRouteLayer.cpp` | taksi ağı `kMinZoom` | 14.0 | 13.5 |
+| `src/layers/AirportObjectsLayer.h` | başlıktaki zoom tablosu | — | güncellendi |
+
+Pist işaretleri (13+), pist orta çizgisi gibi zaten erken görünen eşiklere
+dokunulmadı; etiket yoğunluğunu bozmamak için bazı ad eşikleri sembolden bir
+kademe sonra bırakıldı.
+
+## 5. Küçük düzeltme: `terrain_colors.ini` yorumu korunması
+- `Plugin.cpp` `LoadTerrainColors`: eski sürümlü dosya yeni varsayımlarla
+  yeniden yazılırken açıklama yorumu kayboluyordu (`Settings::Load` yorumu
+  okumadığı için `mComment` boş kalıyordu). Yorum metni ortak sabite alındı;
+  güncelleme dalında da aynı yorum yazılıyor. `[blend] meters` ve
+  `[palette] version` açıklamaları yorum metnine eklendi.
+
+## 6. Test ve doğrulama durumu
+- `map_tests`: **388 kontrol geçer, 0 başarısız** (0.14'te 366 idi; 0.15'te
+  yumuşatma birim testleri + piksel sınır kontrolü eklendi).
+- Önizleme (X-Plane'siz `map_preview`): KSEA z13.5/z15'te detay korundu,
+  bulanıklık belirgin azaldı; Juneau z14'te mozaik yumuşak (kar kenarları
+  24 px ile orta-yumuşak); Gustavus kıyısı keskin; uzak seviye (z8.5)
+  eskisi gibi — filtre kendini kapatıyor.
+- **X-Plane'de denenmedi.** Dağıtım ilk denemede X-Plane açık olduğu için
+  yapılamadı; `win.xpl` X-Plane kapanınca kopyalanacak.
+
+## 7. Kullanıcı için X-Plane test listesi
+1. Log.txt'te `terrain colors updated to palette version 2` satırı var mı?
+2. Scenery, KSEA çevresi z13.5–15: bulanıklık yeterince azaldı mı? Üçgen
+   kenarları rahatsız edecek kadar belirgin mi? (Eğer mozaiik geri geldiyse:
+   `LandColorField.cpp` içindeki `kMaxReachPixels` 24 → 32-40 artırılır;
+   daha da net istenirse 16'ya düşürülür.)
+3. Kara/su kıyıları hâlâ keskin mi?
+4. En yakın 3 kademe zoom kapandı mı (16.5'te tavan)?
+5. Kapılar z14, PAPI/VASI ve taksi ışıkları z14.5, helipad/beacon z12.5,
+   rüzgâr tulumu z13.5, tabelalar z15.5'te görünüyor mu?
+6. `[blend] meters` = 0 ve 300 denemeleri (0 = eski keskin görünüm).
+
+## 8. Ayar kolları (özet)
+- `[blend] meters` (`terrain_colors.ini`): uzak/orta zoomdaki yumuşatma
+  erimi (metre). Yakın zoomda piksel sınırı devreye girer.
+- `kMaxReachPixels` (`LandColorField.cpp`): yakın zoom tavanı (24 px).
+- `kMaxReachCells` (`LandColorField.cpp`): yumuşatma ızgarasının hücre
+  kabalığı (hız/kalite dengesi).
