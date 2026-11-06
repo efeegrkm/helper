@@ -1,91 +1,806 @@
-Tamam şimdi son durumu görebilmen için öncelikle sana son pushdan beri benim senin göremediğin kendi iş bilgisayarımda neler yapıldığını anlatan son durum değişiklik dosyasını vericem:
+# Map Plugin 0.15: Scenery zemininde "üçgen mozaik" sorunu
 
-# GitHub'a göre yerel değişiklikler (0.14)
+Bu belge 0.15 sürümü için uygulama rehberidir: bulgular, karar, her çözümün kod
+değişiklikleri, testler ve doğrulama. Taban, 0.14'tür (alt katmanlar, ToolPalette,
+seviye 4/5 zemin, mipmap, `BleedTransparent`, bikübik gölge). İş bilgisayarındaki
+0.14 eklemeleri (`DsfTriangle::mPlaneCount`, `dsf_info` flag × düzlem dökümü) olduğu
+gibi kalır; bu rehber onlara dokunmaz.
 
-Taban: GitHub `main` HEAD = `ca22558` ("Add architecture overview (MIMARI.md) and AI handoff notes (AGENTS.md)").
-Aşağıdaki liste, GitHub sürümü ile `C:\workspace\projects\xplane_map` arasındaki farkın özetidir.
-Derleme: MSVC /W4 uyarısız; `map_tests` 366 kontrol geçiyor. **0.14 X-Plane'de henüz denenmedi.**
+Kod standardı her zamanki gibidir:
+- önekler `m`/`p`/`t`/`k`/`g`;
+- süslü parantez alt satırda, tek satırlık `if` de parantezli;
+- yorumlar Türkçe ASCII, satır en çok 120 karakter;
+- `/W4` uyarısız, X-Plane'e bağımlı olmayan kod testli.
 
-## 1. Yeni dosyalar (kaynak kod)
+---
 
-- **`src/gfx/ContextVertexArray.*`** — OpenGL 3.3 VAO yönetimi, bağlam (context) başına ayrı:
-  pop-out pencere açılıp kapanınca VAO durumunun bozulması düzeltildi (pop-out çökme/kararma düzeltmesi).
-- **`src/data/TerrainTriangles.*`** — DSF arazi üçgenlerini 1/32° parçalara indeksleyen depo;
-  zemin detay seviyesi 4/5 çizimini besler.
-- **`src/ui/ToolPalette.*`** — Yüzen çizim araçları paleti (Pan / Point / Route / Region + Finish / Undo / Clear).
-  Başlığından sürüklenir, seçili araca katlanır; yeri `map_settings.ini` `[tools]` altında saklanır.
+## 1. Bulgular (teşhis)
 
-## 2. Değişen dosyalar
+1. **DSF'te kenar (border) patch'i yok.** Tam `+58-135.dsf` sayımı:
 
-- **`src/Layer.h`** — Alt katman sistemi: `Layer::AddSubLayer`, `SubLayer` yapısı,
-  `IsSubLayerVisible`. Panelde katmanın altında açılır liste; ayar anahtarı `<katman>.<alt>` (ör. `runways.paved`).
-- **`src/LayerManager.*`** — Alt katman görünürlüklerinin kaydı/yüklenmesi, etiket önceliği.
-- **`src/MapWindow.*`** — Yüzen paletin bağlanması (fare takibi, tıklama yönlendirme), pop-out düzeltmesi.
-- **`src/ui/LayerPanel.*`** — Grup > katman > alt katman üç seviyeli liste; varsayılan katlı,
-  tekerlekle kaydırma. (+246 satır)
-- **`src/ui/Toolbar.*`** — Çizim araçları düğmesi paleti açar hâle getirildi; gruplar arası ayırıcı.
-- **`src/gfx/Canvas.*`** — `DrawStatic`'e çizgi kalınlığı parametresi (`glLineWidth`);
-  geometri çizimlerinden önce durum kurallarının yeniden düzenlenmesi.
-- **`src/gfx/StaticMesh.*`, `Texture.*`, `GlApi.*`** — Çizgi kalınlığı desteği + VAO/bağlam düzenlemeleri.
-- **`src/data/TerrainStore.*`** — Zemin seviye sistemi (`kLevelCount=6`, detay 4, ince 5),
-  üçgen yükleme (`LoadTriangles`, `TrianglesFor`), seviye başına önbellek.
-- **`src/data/TerrainRaster.*`** — `BuildDetailImage` (1/32° parçayı DSF üçgenlerinden boyama),
-  `BleedTransparent` (kenar renk taşırma), `FinishPixel` (gölge/kaplama kuralları), önbellek sürümü 2.
-- **`src/layers/TerrainLayer.*`** — Seviye seçimi (8000 / 40000 px/derece eşikleri),
-  `DrawDetailChunks` (detay parçalarının çizimi).
-- **`src/layers/RunwayLayer.cpp`, `AirportSurfaceLayer.cpp`, `AirportObjectsLayer.cpp`,
-  `DrawingLayer.cpp`** — Alt katmanlara bölme (pistler paved/unpaved/water + markings/numbers/overruns;
-  yüzeyler boundary/pavement_edges/markings; nesneler beacons/gates/hangars/helipads/lighting/starts/windsocks;
-  çizimler points/routes/regions/labels) + kritik çizgiler 2 px.
-- **`tools/preview/PreviewMain.cpp`** — Yeni araçlarla önizleme desteği (`--show/--hide/--panel`,
-  palet çizimi); C4456 için yerel değişken `tToolPalette` olarak yeniden adlandırıldı.
-- **`tests/tests.cpp`** — +107 satır: `TestSubLayers`, zemin seviye 4/5, kenar taşması (bleed)
-  ve parça hash kontrolleri. Toplam kontrol sayısı 355 → 366.
-- **`CMakeLists.txt`** — Yeni kaynaklar derlemeye eklendi: `TerrainTriangles.cpp`,
-  `ContextVertexArray.cpp`, `ToolPalette.cpp` (eklenti + önizleme hedeflerine).
+   | flags | düzlem | üçgen |
+   |---|---|---|
+   | 1 (fiziksel) | 5 | 183.712 |
+   | 1 (fiziksel) | 7 | 22.278 (su) |
+   | 2 (overlay) | 7 | 254.409 |
 
-## 3. Bugünkü ek (zemin artefaktı teşhisi)
+   Ne `flags = 0` (kenar) ne de fazladan alfa düzlemli havuz var. Önceki "kenar
+   patch'lerini atla / alfa ile karıştır" hipotezi bu veride geçersiz.
+2. **X-Plane geçişleri yükleme anında kendisi üretiyor.** XP10/11'de her arazinin
+   `.ter` dosyasında bir kenar maskesi (`BORDER_TEX`) ve öncelik var. X-Plane sahneyi
+   yüklerken farklı türdeki komşu üçgenleri bulur ve öncelikli dokuyu komşunun üstüne
+   maskeyle taşırır. Bu bilgi DSF'te yok; algoritmanın ayrıntısı X-Plane'in içinde.
+3. **X-Plane'in harita penceresi arazi türünü hiç çizmiyor.** Sadece kabartma, su ve
+   kaba tonlar çiziyor. Karşılaştırmadaki "X-Plane haritasında sorun yok" durumunun
+   asıl nedeni bu.
+4. **Desen gerçek veri.** Arazi türü üçgen başına atanmış (orman, çalı, tarla, şehir,
+   kar). Biz düz renk ve keskin kenarla boyadığımız için üçgenler olduğu gibi
+   görünüyor. Kaba raster yolunda da (zoom 12 ekran görüntüleri, seviye 3) aynı keskin
+   kenarlar var. Yani sorun sadece seviye 4/5'te değil, bütün yakın seviyelerde.
+5. **Renk kontrastı etkiyi büyütüyor.** Koyu orman yeşili, zeytin/ten açık arazi ve
+   gri şehir yan yana "kamuflaj" deseni gibi duruyor.
+6. **VFR (rakım rampası) ve IFR (kara/su) temiz.** Bu modlar sınıf rengini
+   kullanmıyor. Sorunun gölge ya da rakım değil, sınıf rengi olduğunun kanıtı.
+7. **Yeniden üçgenleme çözüm değil.** Üçgenler verinin kendisi.
 
-- **`src/data/DsfReader.h/.cpp`** — `DsfTriangle`'a havuzun düzlem sayısını taşıyan
-  `mPlaneCount` alanı eklendi (border/alfa düzlemi tespiti için).
-- **`tools/dsfinfo/DsfInfoMain.cpp`** — `dsf_info` çıktısına "patch flag × havuz düzlem sayısı"
-  dökümü eklendi. Teşhis sonucu: demo DSF'lerinde border patch (flags=0) yok;
-  tüm üçgenler fiziksel (1) veya overlay (2). Yani "yabancı üçgenler" aslında DSF'in
-  gerçek arazi sınıf yamaları (kar/buz, kaya, çalı-çayır mozaiği) — düz renk + keskin
-  kenarla boyandığı için rahatsız edici görünüyor. Düzeltme seçenekleri kullanıcıyla görüşülüyor.
+## 2. Karar
 
-## 4. Dokümanlar
+İki değişiklik yapılacak; ikisi de sadece **Scenery** (`TerrainStyle::Classes`)
+görünümünü etkiler.
 
-- **`CLAUDE.md`** — 0.14 girişi (pop-out, seviye 4, alt katmanlar, 2 px çizgiler, ToolPalette).
-- **`MIMARI.md`, `README.md`** — `src/ui/` tablosu ToolPalette ve alt katmanlı LayerPanel'i yansıtacak şekilde güncellendi.
-- **`xplmap_notes.txt`** — not dosyası eklendi.
-- **`f1.txt`, `f2.txt`, `f3.txt`** — 0.14 yamalarının kendisi (başvuru için depoda tutuluyor; istenirse commit'te hariç tutulabilir).
+| # | Değişiklik | Amaç |
+|---|---|---|
+| 1 | Renk paleti uyumu (+ palet sürümü) | Kontrastı düşürmek; desen "sert mozaik" olmaktan çıkar |
+| 2 | Metre ölçülü, sadece karada, gölgeden önce yumuşak geçiş | Üçgen kenarlarını X-Plane'deki gibi yumuşatmak |
 
-## 5. Depo düzeni
+Yapılmayacaklar:
+- Sınıf birleştirme: Scenery'nin bilgi değeri düşer.
+- X-Plane kenar sisteminin birebir taklidi (`.ter` + maske dokuları): maliyeti çok yüksek, sonuç harita gibi değil 3D sahne gibi görünür.
+- Yakın zoom'da renk doygunluğunu azaltmak: seviye geçişinde sıçrama yapar.
+- Yeniden üçgenleme.
 
-- `legacy/xplmmap_prototype/` → **`_eski_kod/0.3_stilli_proje/`** olarak taşındı (eski prototip
-  kaynakları, README'ler ve önceden derlenmiş win.xpl dahil temizlendi/yeniden düzenlendi).
-- **`_eski_kod/A1_opengl_denemesi/`** ve `_eski_kod/plugin.cpp/.h` eklendi (eski OpenGL denemeleri arşivi).
+### Neden düz bir "low-pass" yetmez
 
-## Test durumu
+Son RGBA görüntüye düz Gaussian uygulanırsa:
+1. **Kıyılar bulanıklaşır.** Kara ve su karışır.
+2. **Rölyef bulanıklaşır.** Gölge de filtreden geçer.
+3. **Görüntü seviyeden seviyeye değişir.** Yarıçap pikselle ölçülürse seviye 3/4/5'te farklı görünür ve geçişte sıçrar.
+4. **Parça sınırlarında dikiş çıkar.** Her doku tek başına filtrelenirse kenarında komşusunun verisi yoktur.
 
-- `map_tests`: **366 kontrol geçiyor, 0 başarısız** (355 → 366; alt katman + seviye 4/5 testleri eklendi).
-- `map_preview` duman testi: "terrain detail +47-123: 281579 triangles, 11 MB in 1.0 s" — seviye 4/5 yolu çalışıyor.
-- X-Plane testi (kullanıcıya ait): alt katman listesi, çizim paleti, 2 px çizgiler, Seattle kıyısı
-  zoom 14-16, pop-out aç/kapa. Henüz yapılmadı.
+Çözüm yine bir alçak geçiren filtre, ama şu kurallarla:
+- **Sadece kara renkleri karışır.** Normalize evrişim kullanılır: renk ve "kara ağırlığı" aynı çekirdekle bulanıklaştırılır, sonra birbirine bölünür. Su pikselleri filtreye girmez.
+- **Piksel kapsama oranları (kara/su) bulanıklaştırılmaz.** Kıyı keskin kalır. Bulanıklaşan şey sadece "bu pikseldeki karanın rengi".
+- **Gölge en son eklenir.** `FinishPixel` aynen kalır; ona giden kara rengi değişir.
+- **Yarıçap metre cinsinden** (`[blend] meters`). Her doku için piksel boyutu enleme göre hesaplanır; doğu-batı ve kuzey-güney ayrı.
+- **Her doku yarıçap kadar payla üretilir, sonra kırpılır.** Komşu parçaların ortak kenarları aynı rengi verir, dikiş olmaz.
 
+---
 
-İş yerimde kaba dsf kıta içi keskin çizgili sınırlar problemi ile de ilgili dediğini ilettim ancak yapılan araştırma sonucu görüş şu şekilde:(kesin değil hatalı olabilir denenmedi henuz.)
+## 3. Değişiklik 1: Renk paleti ve palet sürümü
 
-Teşhis sonuçları — güçlü AI'ın planı gerçek veriyle doğrulanamadı.
-1. Border hipotezi bu DSF'lerde geçerli değil. dsf_info'ya "patch flag × havuz düzlem sayısı" dökümü ekleyip +58-135.dsf'in tamamını saydırdım: (Image 1)
-Ne flags=0 ("ne fiziksel ne overlay", yani border) üçgen var ne de fazladan alfa düzlemli havuz. Güçlü AI'ın 2. ve 3. adımları (border üçgenlerini atla, alfa ile harmanla) bu veriye uygulanamaz — uygulasak hiçbir şey değişmezdi. Plandan saptığım yer bu: 1. adım (doğrulama) çalıştırıldı ve hipotezi çürüttü, o yüzden 2-3. adımlar uygulanmadı. Yapılan kalıcı eklemeler: DsfTriangle'a mPlaneCount alanı ve dsf_info'ya flag×düzlem dökümü (ileride biçim incelemesine yarar, derleme /W4 uyarısız, 366 test geçiyor).
-2. Asıl neden: sınıf mozaiği — ve gerçek veri. Önizleme, sizin ekran görüntülerinizdeki bölgelerde aynı parçaları üretiyor (sorun X-Plane'e özel değil). Aynı merkezde zoom 13.3 (kaba raster yolu) da aynı yamaları gösteriyor — yani üçgenleme ya da detay yolu hatası değil. Yamalar DSF base mesh'inin gerçek arazi sınıfları: Juneau sırtlarındaki beyazlar gerçek kar/buz yamaları, yeşil lekeler orman parçaları, zeytin/ten arkaplan çalı/çayır mozaiği. Gustavus kıyısındaki ten parçaları da gerçek çalı/çakıl yamaları. X-Plane'in sahnesinde bunlar doğal görünür çünkü dokular + yumuşak geçişler var; biz düz renk + keskin kenar çiziyoruz, üstelik detay yolunda piksel başına tek sınıf boyanıyor (kaba yol ortalamalar aldığı için yumuşak). Üçgenleme hesabı yeniden yapılmamalı — bu soruna çözüm değil.
-3. Renkler de katkıda bulunuyor: zeytin/tan ailesi (çalı/çayır/çorak/tundra) ile koyu orman yeşili arasındaki kontrast mozaiği "kamufle deseni" gibi gösteriyor. terrain_colors.ini default değerlerle geliyor, kullanıcı özeli yok.
-Çözüm seçenekleri
-- A) Kenar yumuşatma: detay parça görüntülerinde sınıf renklerini küçük pencerede harmanlamak (kaba yolun doğal yumuşaklığını detay yoluna taşımak). Örnek görsel: C:\Users\egakkanat\AppData\Local\Temp\opencode\jnu_z14_blur2.png (mevcut hâli: jnu_z14.png ile karşılaştırın).
-- B) Renk harmonizasyonu: zeytin/tan ailesinin tonlarını birbirine ve ormana yaklaştırmak — yamalar kalır ama kontrast düşer, kod değişikliği bile gerekmez.
-- C) A+B birlikte (benim önerim): kenarlar yumuşar + kontrast düşer; en doğal görünüm.
-- D) Sınıf birleştirme (agresif): çalı/çayır/çorak/tundra'yı tek "açık arazi" sınıfına katmak — yama sayısı belirgin azalır ama Scenery modunun bilgi değeri azalır.
+### 3.1 Sorun: yeni varsayılanlar mevcut kurulumda uygulanmaz
 
-Durumu bulguları ve sana attığım scenery görünümündeki ekran görüntülerini yorumla. Nihai çözüm yolunu belirle sonra çözüm için kod güncelleme rehberini yazalım çözümünü onaylarsam.
+`MapPlugin::LoadTerrainColors()` dosya varsa sadece okuyor; yoksa varsayılanlarla
+oluşturuyor. Kullanıcının `terrain_colors.ini` dosyası ilk açılışta eski
+varsayılanlarla yazıldığı için yeni varsayılanlar hiç devreye girmez. Bu yüzden
+paletin bir sürüm numarası olmalı.
+
+### 3.2 `src/data/TerrainClasses.h`
+
+`TerrainPalette` sınıfına eklenecekler:
+
+```cpp
+    static const int kPaletteVersion = 2;  // varsayilan renkler degisince artar (dosyadaki eski renkler atilir)
+
+    // [blend] meters: Scenery'de arazi siniflari arasi yumusak gecis mesafesi (0 = kapali)
+    double BlendMeters() const;
+    void SetBlendMeters(double pMeters);  // testler ve ileride ayar penceresi icin
+
+    // Load sonrasi: dosyadaki [palette] version guncel miydi (false: renkler varsayilandan, dosya yeniden yazilmali)
+    bool LoadedCurrentVersion() const;
+```
+
+Özel üyeler:
+
+```cpp
+    double mBlendMeters;
+    bool mLoadedCurrentVersion = true;
+```
+
+Sınıf yorumundaki ayar listesine `[palette] version`, `[blend] meters` eklenir.
+
+### 3.3 `src/data/TerrainClasses.cpp`
+
+**a) Yeni varsayılan renkler.** `kDefaultColors` dizisi `TerrainClass` sırasıyla.
+Su ve kar/buz aynı kalır. Hedef: bitki örtüsü ailesinin parlaklık aralığını daraltmak,
+ormanı biraz açmak, açık araziyi biraz yeşile çekmek, şehir grisini ve tarlanın sarısını
+azaltmak.
+
+| Sınıf | Eski | Yeni |
+|---|---|---|
+| Water | 40 74 112 | 40 74 112 |
+| Urban | 108 106 110 | 104 104 98 |
+| ForestConifer | 44 82 54 | 52 86 58 |
+| ForestBroadleaf | 58 94 56 | 62 96 60 |
+| Shrub | 92 100 70 | 80 98 66 |
+| Grass | 102 116 78 | 86 106 70 |
+| Crop | 122 118 78 | 98 108 72 |
+| Wetland | 64 94 84 | 66 94 80 |
+| Rock | 114 108 98 | 108 106 96 |
+| SnowIce | 214 220 228 | 214 220 228 |
+| Tundra | 112 116 100 | 96 104 86 |
+| Sand | 156 142 108 | 132 124 98 |
+| Airport | 112 120 100 | 104 108 96 |
+| Land | 100 108 82 | 86 100 72 |
+
+Bu değerler başlangıç noktasıdır. X-Plane'de bakıldıktan sonra `terrain_colors.ini`
+ile ince ayar yapılabilir; kod değişikliği gerekmez.
+
+```cpp
+const TerrainColor kDefaultColors[kTerrainClassCount] = {
+    {0, 0, 0},       {40, 74, 112},   {104, 104, 98},  {52, 86, 58},    {62, 96, 60},
+    {80, 98, 66},    {86, 106, 70},   {98, 108, 72},   {66, 94, 80},    {108, 106, 96},
+    {214, 220, 228}, {96, 104, 86},   {132, 124, 98},  {104, 108, 96},  {86, 100, 72},
+};
+
+const double kDefaultBlendMeters = 150.0;  // Scenery: siniflar arasi yumusak gecis (yari genislik, metre)
+const double kMaxBlendMeters = 1000.0;
+```
+
+**b) Yapıcı:** `mBlendMeters(kDefaultBlendMeters)` ilk değer olarak eklenir.
+
+**c) `Load`:**
+
+```cpp
+void TerrainPalette::Load(const Settings& pSettings)
+{
+    // Eski surum dosyadaki renkler eski varsayilanlardir: yenilerini ezmesin
+    mLoadedCurrentVersion = pSettings.GetInt("palette", "version", 1) >= kPaletteVersion;
+    if (mLoadedCurrentVersion)
+    {
+        // ... mevcut [colors] okuma dongusu aynen ...
+    }
+    // ... mevcut [shading] strength okuma + sinirlama aynen ...
+    mBlendMeters = std::clamp(pSettings.GetDouble("blend", "meters", kDefaultBlendMeters), 0.0, kMaxBlendMeters);
+}
+```
+
+(`<algorithm>` include edilmemişse eklenir.)
+
+**d) `Save`** mevcut satırlara ek olarak şunları yazar:
+
+```cpp
+    pSettings.SetInt("palette", "version", kPaletteVersion);
+    pSettings.SetDouble("blend", "meters", mBlendMeters);
+```
+
+`Settings::SetInt` yoksa `SetString("palette", "version", std::to_string(...))` kullanılır.
+
+**e) Erişimciler:**
+
+```cpp
+double TerrainPalette::BlendMeters() const
+{
+    return mBlendMeters;
+}
+
+void TerrainPalette::SetBlendMeters(double pMeters)
+{
+    mBlendMeters = std::clamp(pMeters, 0.0, kMaxBlendMeters);
+}
+
+bool TerrainPalette::LoadedCurrentVersion() const
+{
+    return mLoadedCurrentVersion;
+}
+```
+
+### 3.4 `src/Plugin.cpp`: `MapPlugin::LoadTerrainColors()`
+
+Dosya okunduktan sonra sürüm eskiyse dosyayı yeni varsayılanlarla yeniden yaz:
+
+```cpp
+    if (tColors.Load(tPath))
+    {
+        mTerrainPalette.Load(tColors);
+        if (!mTerrainPalette.LoadedCurrentVersion())
+        {
+            // Eski surum: renkler yeni varsayilanlara gecti; dosyayi da guncelle (shading/blend korunur)
+            mTerrainPalette.Save(tColors);
+            tColors.Save();
+            Log("terrain colors updated to palette version {}: {}", TerrainPalette::kPaletteVersion, tPath);
+            return;
+        }
+        Log("terrain colors loaded: {}", tPath);
+        return;
+    }
+```
+
+`SetComment` metnine bir satır eklenir (İngilizce):
+
+```
+"[blend] meters = soft transition between land classes in Scenery mode (0 = off, default 150).\n"
+"[palette] version: do not edit; an older version resets the colors to the new defaults.\n"
+```
+
+Not: eski dosyada renkleri elle değiştirmiş biri varsa onlar da sıfırlanır. Bu kurulumda
+özel renk yok (doğrulandı); yine de değişiklik notunda belirtilsin.
+
+---
+
+## 4. Değişiklik 2: Metre ölçülü yumuşak geçiş
+
+### 4.1 Genel akış (yeni)
+
+Her doku üretiminde (`BuildImage` ve `BuildDetailImage`), sadece `TerrainStyle::Classes`
+için:
+
+```
+1. Plan: piksel boyu (m) -> erim (piksel) -> pay, izgara carpani, kutu yari genislikleri
+2. Toplama: PAYLI alan uzerinde kara orneklerinin rengini LandColorField'a ekle
+   (su ve None eklenmez; karonun disi "veri yok" sayilir)
+3. Blur: LandColorField uzerinde 3 x (yatay + dikey) kutu bulanikligi (normalize evrisim)
+4. Bilesim: sadece IC pikseller; pikselin kara orani ve su orani KENDI orneklerinden
+   (bulaniklasmaz), kara rengi alandan (cift dogrusal). Sonra mevcut FinishPixel
+   (golge + alfa) aynen.
+```
+
+Rakım (VFR) ve kara/su (IFR) stillerinde plan boş döner. Kod eskisiyle birebir aynı
+çalışır.
+
+### 4.2 Yeni dosyalar: `src/data/LandColorField.h/.cpp`
+
+X-Plane'e bağımlı değil, testli. `CMakeLists.txt`'de eklenti, `map_tests` ve
+`map_preview` hedeflerine `src/data/LandColorField.cpp` eklenir. `TerrainRaster.cpp`
+nerede derleniyorsa oraya.
+
+**`LandColorField.h`**
+
+```cpp
+// LandColorField.h
+// Zemin dokusunda arazi siniflari arasi yumusak gecis icin kara renklerinin
+// yumusatilmis alani (normalize evrisim). X-Plane'e bagimli DEGIL.
+//
+// Neden: DSF'te arazi turu ucgen basina atanmis; duz renkle boyaninca ucgenler
+// keskin mozaik olarak gorunur. X-Plane 3D sahnede bunu yuklemede urettigi kenar
+// dokulariyla yumusatir (DSF'te yok). Burada sadece KARA renkleri sabit bir yer
+// mesafesinde karistirilir: su ve kiyi keskin kalir, golge sonradan eklenir.
+//
+// Izgara: dokunun (payli) piksellerinin pFactor x pFactor bloklari tek hucre.
+// Buyuk erimde (seviye 5) hucre basina birden cok piksel dusurulur; sonuc zaten
+// yumusak oldugu icin cift dogrusal okuma farki gorunmez.
+#pragma once
+
+#include <vector>
+
+struct TerrainColor;
+
+// Bir doku icin yumusatma plani. Bos plan (mPad == 0) = yumusatma yok.
+struct LandBlendPlan
+{
+    int mPad = 0;      // dokunun her kenarina eklenen pay (cikti pikseli)
+    int mFactor = 1;   // izgara hucresi = mFactor x mFactor piksel
+    int mHalfX = 0;    // kutu yari genisligi (hucre), dogu-bati
+    int mHalfY = 0;    // kutu yari genisligi (hucre), kuzey-guney
+};
+
+// pMeters: [blend] meters. pMetersPerPixelX/Y: dokunun bir pikselinin yerdeki boyu.
+// Erim 1,5 pikselden kucukse bos plan (uzak seviyelerde filtre kendiliginden kapanir).
+LandBlendPlan PlanLandBlend(double pMeters, double pMetersPerPixelX, double pMetersPerPixelY);
+
+class LandColorField
+{
+public:
+    // pPixels: payli dokunun kenari (piksel). Hucre sayisi = ceil(pPixels / pFactor).
+    void Reset(int pPixels, int pFactor);
+
+    // (pPixelX, pPixelY) payli dokunun pikseli; pWeight: o pikseldeki kara ornek sayisi
+    void Add(int pPixelX, int pPixelY, const TerrainColor& pColor, float pWeight);
+
+    // 3 x (yatay + dikey) kutu bulanikligi (~Gaussian). Kenar disi = veri yok.
+    void Blur(int pHalfX, int pHalfY);
+
+    // Payli dokunun piksel MERKEZINDEKI yumusatilmis kara rengi (cift dogrusal).
+    // Cevrede hic kara yoksa false.
+    bool ColorAt(int pPixelX, int pPixelY, double pRgb[3]) const;
+
+private:
+    static void BoxPass(std::vector<float>& pData, int pCells, int pHalf, bool pHorizontal);
+
+    int mCells = 0;
+    int mFactor = 1;
+    std::vector<float> mData;  // hucre basina 4 float: R*w, G*w, B*w toplami ve w toplami
+};
+```
+
+**`LandColorField.cpp`** (ana mantık; doğrudan kullanılabilir)
+
+```cpp
+// LandColorField.cpp
+#include "data/LandColorField.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "data/TerrainClasses.h"
+
+namespace
+{
+
+const int kPasses = 3;              // 3 kutu gecisi ~ Gaussian
+const double kMaxReachCells = 48.0; // izgarada erim bundan buyukse hucre buyutulur (hiz / bellek)
+const double kMinReachPixels = 1.5; // erim bundan kucukse yumusatma yok
+
+}  // namespace
+
+LandBlendPlan PlanLandBlend(double pMeters, double pMetersPerPixelX, double pMetersPerPixelY)
+{
+    LandBlendPlan tPlan;
+    if (pMeters <= 0.0 || pMetersPerPixelX <= 0.0 || pMetersPerPixelY <= 0.0)
+    {
+        return tPlan;
+    }
+    const double tReachX = pMeters / pMetersPerPixelX;  // piksel
+    const double tReachY = pMeters / pMetersPerPixelY;
+    const double tReach = std::max(tReachX, tReachY);
+    if (tReach < kMinReachPixels)
+    {
+        return tPlan;
+    }
+    tPlan.mFactor = std::max(1, static_cast<int>(std::ceil(tReach / kMaxReachCells)));
+    // 3 gecis x yari genislik h -> toplam erim ~3h hucre
+    tPlan.mHalfX = std::max(1, static_cast<int>(std::lround(tReachX / tPlan.mFactor / kPasses)));
+    tPlan.mHalfY = std::max(1, static_cast<int>(std::lround(tReachY / tPlan.mFactor / kPasses)));
+    // Pay: erim + cift dogrusal okuma icin bir hucre
+    tPlan.mPad = static_cast<int>(std::ceil(tReach)) + tPlan.mFactor;
+    return tPlan;
+}
+
+void LandColorField::Reset(int pPixels, int pFactor)
+{
+    mFactor = std::max(1, pFactor);
+    mCells = (pPixels + mFactor - 1) / mFactor;
+    mData.assign(static_cast<size_t>(mCells) * mCells * 4, 0.0f);
+}
+
+void LandColorField::Add(int pPixelX, int pPixelY, const TerrainColor& pColor, float pWeight)
+{
+    const int tX = pPixelX / mFactor;
+    const int tY = pPixelY / mFactor;
+    if (tX < 0 || tY < 0 || tX >= mCells || tY >= mCells || pWeight <= 0.0f)
+    {
+        return;
+    }
+    float* tCell = mData.data() + (static_cast<size_t>(tY) * mCells + tX) * 4;
+    tCell[0] += pColor.mR * pWeight;
+    tCell[1] += pColor.mG * pWeight;
+    tCell[2] += pColor.mB * pWeight;
+    tCell[3] += pWeight;
+}
+
+void LandColorField::BoxPass(std::vector<float>& pData, int pCells, int pHalf, bool pHorizontal)
+{
+    // Kayan toplam: her hucre [i - h, i + h] penceresinin ortalamasi. Pencere disi 0 (veri yok);
+    // renk ve agirlik ayni sekilde etkilendigi icin bolumde dogru ortalama cikar.
+    const double tScale = 1.0 / (2 * pHalf + 1);
+    std::vector<double> tLine(static_cast<size_t>(pCells) * 4);
+    for (int tLineIndex = 0; tLineIndex < pCells; ++tLineIndex)
+    {
+        auto tCell = [&](int pIndex) -> float*
+        {
+            const int tX = pHorizontal ? pIndex : tLineIndex;
+            const int tY = pHorizontal ? tLineIndex : pIndex;
+            return pData.data() + (static_cast<size_t>(tY) * pCells + tX) * 4;
+        };
+        for (int tIndex = 0; tIndex < pCells; ++tIndex)
+        {
+            const float* tSource = tCell(tIndex);
+            for (int tChannel = 0; tChannel < 4; ++tChannel)
+            {
+                tLine[static_cast<size_t>(tIndex) * 4 + tChannel] = tSource[tChannel];
+            }
+        }
+        double tSum[4] = {0.0, 0.0, 0.0, 0.0};
+        for (int tIndex = 0; tIndex <= pHalf && tIndex < pCells; ++tIndex)
+        {
+            for (int tChannel = 0; tChannel < 4; ++tChannel)
+            {
+                tSum[tChannel] += tLine[static_cast<size_t>(tIndex) * 4 + tChannel];
+            }
+        }
+        for (int tIndex = 0; tIndex < pCells; ++tIndex)
+        {
+            float* tTarget = tCell(tIndex);
+            for (int tChannel = 0; tChannel < 4; ++tChannel)
+            {
+                tTarget[tChannel] = static_cast<float>(std::max(0.0, tSum[tChannel] * tScale));
+            }
+            const int tAdd = tIndex + pHalf + 1;
+            const int tRemove = tIndex - pHalf;
+            for (int tChannel = 0; tChannel < 4; ++tChannel)
+            {
+                if (tAdd < pCells)
+                {
+                    tSum[tChannel] += tLine[static_cast<size_t>(tAdd) * 4 + tChannel];
+                }
+                if (tRemove >= 0)
+                {
+                    tSum[tChannel] -= tLine[static_cast<size_t>(tRemove) * 4 + tChannel];
+                }
+            }
+        }
+    }
+}
+
+void LandColorField::Blur(int pHalfX, int pHalfY)
+{
+    for (int tPass = 0; tPass < kPasses; ++tPass)
+    {
+        if (pHalfX > 0)
+        {
+            BoxPass(mData, mCells, pHalfX, true);
+        }
+        if (pHalfY > 0)
+        {
+            BoxPass(mData, mCells, pHalfY, false);
+        }
+    }
+}
+
+bool LandColorField::ColorAt(int pPixelX, int pPixelY, double pRgb[3]) const
+{
+    // Piksel merkezinin hucre koordinati (hucre merkezleri x.5'te)
+    const double tX = (pPixelX + 0.5) / mFactor - 0.5;
+    const double tY = (pPixelY + 0.5) / mFactor - 0.5;
+    const int tX0 = std::clamp(static_cast<int>(std::floor(tX)), 0, mCells - 1);
+    const int tY0 = std::clamp(static_cast<int>(std::floor(tY)), 0, mCells - 1);
+    const int tX1 = std::min(tX0 + 1, mCells - 1);
+    const int tY1 = std::min(tY0 + 1, mCells - 1);
+    const double tFx = std::clamp(tX - tX0, 0.0, 1.0);
+    const double tFy = std::clamp(tY - tY0, 0.0, 1.0);
+    double tSum[4] = {0.0, 0.0, 0.0, 0.0};
+    const int tXs[2] = {tX0, tX1};
+    const int tYs[2] = {tY0, tY1};
+    const double tWx[2] = {1.0 - tFx, tFx};
+    const double tWy[2] = {1.0 - tFy, tFy};
+    for (int tJ = 0; tJ < 2; ++tJ)
+    {
+        for (int tI = 0; tI < 2; ++tI)
+        {
+            const float* tCell = mData.data() + (static_cast<size_t>(tYs[tJ]) * mCells + tXs[tI]) * 4;
+            const double tW = tWx[tI] * tWy[tJ];
+            for (int tChannel = 0; tChannel < 4; ++tChannel)
+            {
+                tSum[tChannel] += tCell[tChannel] * tW;
+            }
+        }
+    }
+    if (tSum[3] < 1e-6)
+    {
+        return false;
+    }
+    for (int tChannel = 0; tChannel < 3; ++tChannel)
+    {
+        pRgb[tChannel] = tSum[tChannel] / tSum[3];
+    }
+    return true;
+}
+```
+
+Notlar:
+- Önce toplamları, sonra ağırlığı çift doğrusal karıştırıp bölüyoruz. Kara/su sınırında renk doğru çıkar, su rengine çekilmez.
+- `BoxPass` her geçişte bir satırlık kopya kullanıyor; ek bellek tek satır.
+
+### 4.3 `TerrainRaster.h`
+
+- `#include "data/LandColorField.h"` (veya sadece cpp'de; header'da tip gerekmiyorsa cpp yeterli).
+- Sınıf yorumuna bir paragraf eklenir: "Scenery stilinde kara renkleri `[blend] meters`
+  mesafesinde yumuşatılır (`LandColorField`); su ve kıyı keskin kalır, gölge sonra eklenir.
+  Doku pay ile üretilip kırpılır, komşu dokularla dikiş olmaz."
+- `BuildImage` / `BuildDetailImage` imzaları **değişmez**. Mesafe `pPalette.BlendMeters()`'tan okunur.
+- `FinishPixel` **değişmez**.
+
+### 4.4 `TerrainRaster.cpp`: ortak yardımcılar (anonim namespace)
+
+```cpp
+const double kMetersPerDegree = 111320.0;  // enlem derecesi (yaklasik; burada yeterli)
+
+// Dokunun bir pikselinin yerdeki boyu. pDegreesPerPixelX/Y: derece; pLatitude: dokunun orta enlemi
+LandBlendPlan PlanForImage(const TerrainPalette& pPalette, const TerrainImageStyle& pStyle,
+                           double pDegreesPerPixelX, double pDegreesPerPixelY, double pLatitude)
+{
+    if (pStyle.mStyle != TerrainStyle::Classes)
+    {
+        return LandBlendPlan();  // VFR / IFR: sinif rengi yok, yumusatma yok
+    }
+    const double tCos = std::max(0.05, std::cos(pLatitude * kPi / 180.0));
+    return PlanLandBlend(pPalette.BlendMeters(), pDegreesPerPixelX * kMetersPerDegree * tCos,
+                         pDegreesPerPixelY * kMetersPerDegree);
+}
+```
+
+`kPi` dosyada zaten var (`FinishPixel` kullanıyor); yoksa `std::numbers::pi`.
+
+### 4.5 `TerrainRaster::BuildImage` (seviye 0–3; sınıf raster'ından)
+
+Mevcut döngü şu an her örnek rengini (su dahil) `tR/tG/tB`'ye topluyor. Yeni hali:
+
+**Adım 0: plan.** Döngüden önce:
+
+```cpp
+    const double tCenterLat = mSouth + 1.0 - (pY0 + pY1) * 0.5 / kSize;  // satir 0 = kuzey
+    const LandBlendPlan tPlan = PlanForImage(pPalette, pStyle, tBlockX / kSize, tBlockY / kSize, tCenterLat);
+    const int tPad = tPlan.mPad;
+    LandColorField tField;
+    if (tPad > 0)
+    {
+        tField.Reset(pOutSize + 2 * tPad, tPlan.mFactor);
+    }
+```
+
+Ölçek örnekleri: seviye 2 (1024 px / derece, ~108 m) erim ~1,4 px, yani plan boş. Seviye 3
+(4096 raster, ~27 m) erim ~5,5 px (enlem 47'de doğu-batı ~8 px). Seviye 0–1 hep boş plan.
+
+**Adım 1: toplama (sadece plan doluysa).** Payli alanda (`tRow`, `tColumn` = `-tPad .. pOutSize + tPad - 1`)
+aynı örnekleme formülü kullanılır. Ama:
+- Ham raster indeksi `[0, kSize)` dışındaysa örnek **atlanır**. Karonun dışı veri yok
+  sayılır, kenar tekrar edilmez.
+- Sadece kara sınıfları (None ve Water değil) alana eklenir. Ağırlık = 1 örnek. Renk = palet rengi.
+
+```cpp
+    if (tPad > 0)
+    {
+        for (int tRow = -tPad; tRow < pOutSize + tPad; ++tRow)
+        {
+            for (int tColumn = -tPad; tColumn < pOutSize + tPad; ++tColumn)
+            {
+                for (int tSampleY = 0; tSampleY < tSamplesY; ++tSampleY)
+                {
+                    const int tY = pY0 + static_cast<int>(std::floor((tRow + (tSampleY + 0.5) / tSamplesY) * tBlockY));
+                    if (tY < 0 || tY >= kSize)
+                    {
+                        continue;
+                    }
+                    for (int tSampleX = 0; tSampleX < tSamplesX; ++tSampleX)
+                    {
+                        const int tX =
+                            pX0 + static_cast<int>(std::floor((tColumn + (tSampleX + 0.5) / tSamplesX) * tBlockX));
+                        if (tX < 0 || tX >= kSize)
+                        {
+                            continue;
+                        }
+                        const TerrainClass tClass = ClassAt(tX, tY);
+                        if (tClass != TerrainClass::None && tClass != TerrainClass::Water)
+                        {
+                            tField.Add(tColumn + tPad, tRow + tPad, pPalette.ColorOf(tClass), 1.0f);
+                        }
+                    }
+                }
+            }
+        }
+        tField.Blur(tPlan.mHalfX, tPlan.mHalfY);
+    }
+```
+
+Not: negatif değerde `static_cast<int>` sıfıra doğru yuvarlar. Pay bölgesinde doğru
+satır/sütun için `std::floor` şart. İç bölgede sonuç eskisiyle aynıdır.
+
+**Adım 2: mevcut iç döngü (değişiklik az).** Örnek toplama kara ve su için ayrı yapılır:
+
+```cpp
+            double tLandR = 0.0;
+            double tLandG = 0.0;
+            double tLandB = 0.0;
+            int tCovered = 0;
+            int tLand = 0;
+            // ... ayni ornek dongusu; tClass != None icin ++tCovered;
+            //     tClass != Water ise ++tLand ve tLandR/G/B += palet rengi ...
+            if (tPad > 0 && tLand > 0)
+            {
+                double tBlended[3];
+                if (tField.ColorAt(tColumn + tPad, tRow + tPad, tBlended))
+                {
+                    tLandR = tBlended[0] * tLand;
+                    tLandG = tBlended[1] * tLand;
+                    tLandB = tBlended[2] * tLand;
+                }
+            }
+            const TerrainColor& tWaterColor = pPalette.ColorOf(TerrainClass::Water);
+            const int tWater = tCovered - tLand;
+            const double tR = tLandR + static_cast<double>(tWaterColor.mR) * tWater;
+            const double tG = tLandG + static_cast<double>(tWaterColor.mG) * tWater;
+            const double tB = tLandB + static_cast<double>(tWaterColor.mB) * tWater;
+            // ... tU, tV ve FinishPixel(tR, tG, tB, tCovered, tLand, ...) AYNEN ...
+```
+
+Plan boşken sonuç eskisiyle bit bit aynıdır. Toplamın sırası değişti ama aynı sayılar
+toplanıyor; `double` olduğu için fark yok. VFR/IFR'da `FinishPixel` `pR/pG/pB`'yi zaten
+kullanmıyor.
+
+### 4.6 `TerrainRaster::BuildDetailImage` (seviye 4–5; DSF üçgenlerinden)
+
+**Adım 0: plan.**
+
+```cpp
+    const double tDegreesPerPixel = 1.0 / (static_cast<double>(tChunks) * pOutSize);
+    const double tCenterLat = mSouth + 1.0 - (tChunkRow + 0.5) / tChunks;
+    const LandBlendPlan tPlan = PlanForImage(pPalette, pStyle, tDegreesPerPixel, tDegreesPerPixel, tCenterLat);
+    const int tPad = tPlan.mPad;
+    const int tPadded = pOutSize + 2 * tPad;
+```
+
+Ölçek (enlem 47): seviye 4 = 3,4 m/px kuzey-güney, 2,3 m doğu-batı. Erim ~65 px,
+çarpan 2, pay ~67. Seviye 5 = 0,85 / 0,58 m, erim ~260 px, çarpan 6, pay ~266. Sınıf
+hücre dizisi (uint8) 1556² ≈ 2,4 MB; alan (float × 4) ≈ 260² × 16 B ≈ 1 MB.
+
+**Adım 1: üçgen listesi (komşu parçalar dahil).** Pay, komşu 1/32° parçalarına taşar.
+Payli dikdörtgenin kapsadığı ebeveyn parçaların hepsi toplanır. Bir üçgen bounding box'ı
+yüzünden birden çok parçada kayıtlı olduğu için tekrarlar atılır:
+
+```cpp
+    // Payli dokunun karo icindeki derece araligi (0..1; satir 0 = kuzey)
+    const double tPadDegrees = tPad * tDegreesPerPixel;
+    const double tLeft = static_cast<double>(tChunkColumn) / tChunks - tPadDegrees;
+    const double tRight = static_cast<double>(tChunkColumn + 1) / tChunks + tPadDegrees;
+    const double tTop = static_cast<double>(tChunkRow) / tChunks - tPadDegrees;
+    const double tBottom = static_cast<double>(tChunkRow + 1) / tChunks + tPadDegrees;
+    const int kParents = TerrainTriangles::kChunksPerSide;
+    auto tParentIndex = [&](double pValue)
+    {
+        return std::clamp(static_cast<int>(std::floor(pValue * kParents)), 0, kParents - 1);
+    };
+    std::vector<uint32_t> tTriangleList;
+    for (int tParentRow = tParentIndex(tTop); tParentRow <= tParentIndex(tBottom); ++tParentRow)
+    {
+        for (int tParentColumn = tParentIndex(tLeft); tParentColumn <= tParentIndex(tRight); ++tParentColumn)
+        {
+            const std::vector<uint32_t>& tIn = pTriangles.TrianglesIn(tParentRow * kParents + tParentColumn);
+            tTriangleList.insert(tTriangleList.end(), tIn.begin(), tIn.end());
+        }
+    }
+    std::sort(tTriangleList.begin(), tTriangleList.end());
+    tTriangleList.erase(std::unique(tTriangleList.begin(), tTriangleList.end()), tTriangleList.end());
+```
+
+Plan boşken (`tPad == 0`) bu kod tek ebeveyn verir; eski `tParent` hesabı silinebilir.
+Karonun dışına taşan pay için üçgen yoktur; o hücreler None kalır, yani veri yok. Karo
+(1°) sınırında komşu karonun verisi yok; orada yumuşatma tek taraflıdır. Bilinen sınır,
+bkz. bölüm 7.
+
+**Adım 2: payli sınıf hücreleri.** `tCells` `tPadded × tPadded` boyutunda olur. Koordinatlara pay eklenir:
+
+```cpp
+    std::vector<uint8_t> tCells(static_cast<size_t>(tPadded) * tPadded, static_cast<uint8_t>(TerrainClass::None));
+    for (const uint32_t tIndex : tTriangleList)
+    {
+        // ... Corners ayni ...
+        for (int tCorner = 0; tCorner < 3; ++tCorner)
+        {
+            tX[tCorner] = (tLon[tCorner] * tChunks - tChunkColumn) * pOutSize + tPad;
+            tY[tCorner] = ((1.0 - tLat[tCorner]) * tChunks - tChunkRow) * pOutSize + tPad;
+        }
+        FillCells(tCells, tPadded, tX, tY, static_cast<uint8_t>(pTriangles.ClassOf(tIndex)));
+    }
+```
+
+**Adım 3: alan ve blur (plan doluysa).**
+
+```cpp
+    LandColorField tField;
+    if (tPad > 0)
+    {
+        tField.Reset(tPadded, tPlan.mFactor);
+        for (int tRow = 0; tRow < tPadded; ++tRow)
+        {
+            for (int tColumn = 0; tColumn < tPadded; ++tColumn)
+            {
+                const TerrainClass tClass =
+                    static_cast<TerrainClass>(tCells[static_cast<size_t>(tRow) * tPadded + tColumn]);
+                if (tClass != TerrainClass::None && tClass != TerrainClass::Water)
+                {
+                    tField.Add(tColumn, tRow, pPalette.ColorOf(tClass), 1.0f);
+                }
+            }
+        }
+        tField.Blur(tPlan.mHalfX, tPlan.mHalfY);
+    }
+```
+
+**Adım 4: renk (sadece iç pikseller).** Mevcut döngü `tRow`/`tColumn` = `0 .. pOutSize - 1` aynen kalır:
+- Hücre okuma `tCells[(tRow + tPad) * tPadded + (tColumn + tPad)]` olur.
+- Kara pikselde renk alandan gelir:
+
+```cpp
+            const TerrainColor& tOwnColor = pPalette.ColorOf(tClass);
+            double tRgb[3] = {static_cast<double>(tOwnColor.mR), static_cast<double>(tOwnColor.mG),
+                              static_cast<double>(tOwnColor.mB)};
+            if (tPad > 0 && tClass != TerrainClass::Water)
+            {
+                tField.ColorAt(tColumn + tPad, tRow + tPad, tRgb);  // false ise kendi rengi kalir
+            }
+            // ... tU / tV ayni ...
+            FinishPixel(tRgb[0], tRgb[1], tRgb[2], 1, tClass == TerrainClass::Water ? 0 : 1, 1, tU, tV, pPalette,
+                        pStyle, true, tPixel);
+```
+
+`tU`/`tV` (gölge/rakım okuma) iç piksel koordinatıyla hesaplanmaya devam eder; değişmez.
+
+### 4.7 Değişmeyenler
+
+- `TerrainStore`: çağrılar ve imzalar aynı. Palet zaten `Start`'ta kopyalanıyor (`mPalette`), `BlendMeters` onunla gelir.
+- Disk önbelleği (`.terrain`, sürüm 2): sadece sınıf + gölge + rakım saklıyor. Renkler her seferinde yeniden üretiliyor, **sürüm artırılmaz**.
+- `BleedTransparent`, mipmap, seviye eşikleri, `TerrainLayer`.
+
+---
+
+## 5. Testler (`tests/tests.cpp`)
+
+`TestTerrain` içine ya da yeni bir `TestLandBlend()` fonksiyonuna, `main`'de çağrılacak
+şekilde. `#include "data/LandColorField.h"`.
+
+1. **Plan:**
+   - `PlanLandBlend(0, 1, 1)` boş plan.
+   - `PlanLandBlend(150, 108, 108)` boş (erim < 1,5 px).
+   - `PlanLandBlend(150, 27, 27)` dolu; `mFactor == 1`, `mPad >= 6`.
+   - `PlanLandBlend(150, 0.58, 0.85)` için `mFactor > 1` ve `mHalfX > mHalfY` (doğu-batı piksel küçük, erim büyük).
+2. **Düz renk korunur:** 64×64 alanın tamamı aynı renkle `Add`, `Blur(4, 4)`. Ortadaki ve köşedeki `ColorAt` aynı renk (±0,5).
+3. **Geçiş oluşur:** Sol yarı (40, 80, 40), sağ yarı (120, 110, 70). `Blur(3, 3)` sonrası:
+   - sınırdaki piksel iki rengin arasında (G 80..110 arası, kesin uçlarda değil);
+   - sınırdan 20 px uzaktaki piksel kendi rengine ±1 eşit.
+4. **Veri yok:** Sadece sol yarıya ekle. Sağ uçta (erimin dışında) `ColorAt` false; erimin içinde true ve sol rengin aynısı (normalize, karartmaz).
+5. **Su keskin kalır (`BuildDetailImage`):** Mevcut test karosu (su + orman üçgenleri) ile `SetBlendMeters(150)` palet.
+   - Su pikseli tam su rengi.
+   - Kıyıdaki kara pikseli alfa 255 ve su rengine kaymamış (orman rengine ±2, çünkü komşu kara yok).
+6. **Sınıf sınırı yumuşar:** İki farklı kara sınıfının paylaştığı bir kenar olan test karosu. Sınır pikseli iki sınıf renginin arasında. `SetBlendMeters(0)` ile aynı piksel keskin (kendi sınıf rengi).
+7. **Dikiş yok:** Sınıf sınırı iki seviye-4 parçasının ortak kenarına denk gelen karo. Parça A'nın son sütunu ile parça B'nin ilk sütunu her satırda kanal başına ≤ 3 fark. Pay olmasaydı fark sınıf renkleri kadar büyük olurdu.
+8. **Palet sürümü:**
+   - `[palette]` yokken `[colors] forest_conifer = 1 2 3` içeren `Settings` ile `Load`: renk varsayılan, `LoadedCurrentVersion() == false`.
+   - `version = 2` eklenince renk 1 2 3, sonuç true.
+   - `[blend] meters = 5000` → 1000'e sınırlanır.
+9. **Mevcut testler:** Eşik ve renk kontrolleri tek sınıflı alanlarda olduğu için değişmemeli. Bir test sınıf sınırına yakın kesin renk kontrol ediyorsa o testte paletin `SetBlendMeters(0)` yapılsın; sebebi yorumla yazılsın.
+
+---
+
+## 6. Doğrulama
+
+**Derleme ve test:** `/W4` uyarısız; `map_tests` hepsi geçmeli (366 + yeniler).
+
+**Önizleme (`map_preview`), aynı yerler, önce ve sonra:**
+- Whidbey: KNUW çevresi, zoom 12 ve 14.
+- Arlington: KAWO kuzeydoğusu, zoom 12.
+- Juneau: zoom 8,5 (değişmemeli) ve zoom 14.
+- Gustavus kıyısı: zoom 14. Kıyı keskin kalmalı.
+
+**Süre ölçümü (önizlemede veya geçici log ile, işçi thread dışında):**
+- Seviye 3 dokusu: hedef 15 ms'den az ek süre.
+- Seviye 4: hedef 40 ms'den az.
+- Seviye 5: hedef 60 ms'den az.
+
+Fazlaysa önce `kMaxReachCells`'i 48'den 32'ye indirin.
+
+**X-Plane listesi (kullanıcı):**
+1. `terrain_colors.ini` açılışta güncellendi mi? `Log.txt`'te "terrain colors updated to palette version 2" satırı olmalı.
+2. Scenery modu, Whidbey ve Arlington, zoom 12–15:
+   - üçgen kenarları yumuşak geçiş mi;
+   - kıyılar keskin mi;
+   - kabartma (sırt/vadi) netliği korunuyor mu?
+3. Yaklaşıp uzaklaşırken seviye geçişinde ton/yumuşaklık sıçraması var mı?
+4. Seviye 4/5 parça sınırlarında ızgara çizgisi var mı?
+5. VFR ve IFR modları eskisiyle aynı mı?
+6. `[blend] meters` 0 / 150 / 300 dene; beğenilen değer varsayılan yapılabilir.
+
+## 7. Bilinen sınırlar / sonraki adımlar
+
+- **1° karo sınırları:** Komşu karonun verisi bu dokuya gelmiyor. Karo kenarında yumuşatma tek taraflı. Hafif ton farkı görülürse ileride `TerrainStore`, kenar parçaları için komşu karonun üçgenlerini (`TrianglesFor`) ve raster'ını da verebilir. 0.15 kapsamı dışında.
+- **Üçgen şekli hâlâ seçilebilir.** Yumuşatma kenarı yumuşatır, şekli yok etmez; veri bu. Daha "X-Plane haritası" görünümü istenirse `[blend] meters` artırılır veya renkler daha da yaklaştırılır (sadece ini).
+- **Kar/kaya gibi açık renkli sınıflar** yumuşatmada çevresine hale gibi taşabilir (Juneau sırtları). İstenmezse ileride sınıf başına "karışmaz" bayrağı eklenebilir (`SnowIce` ve `Water` gibi kendi ağırlığıyla sınırlı). Önce X-Plane'de bakılsın.
+
+## 8. Belgeler ve sürüm
+
+- **`CLAUDE.md` "Durum":** 0.15 girişi: "Scenery zemin mozaiği: border hipotezi DSF'te doğrulanmadı (flags × düzlem dökümü), sebep üçgen başına arazi sınıfı + kontrast. Çözüm: palet v2 (`[palette] version`), `LandColorField` ile `[blend] meters` (150) yumuşak geçiş; sadece kara, gölgeden önce, payli doku. X-Plane'de denenmedi."
+- **`CLAUDE.md` "Mimari, Zemin" satırı:** `LandColorField` eklenir.
+- **`MIMARI.md`:** `src/data/` tablosuna `LandColorField.*` satırı.
+- **`README.md`:** `terrain_colors.ini` anahtarlarına `[blend] meters`, `[palette] version`.
+- **`AGENTS.md`:** Durum satırı 0.15.
+- **Commit mesajı (İngilizce):**
+  `Soften land class mosaic in Scenery terrain: palette v2 and metric land-only blending`
