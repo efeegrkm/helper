@@ -1,28 +1,91 @@
-X-Plane harita plugininde Scenery modundaki "yaklasinca ucgen ucgen desen" sorunu hakkinda ikinci bir gorus. Kod tabani: src/data/DsfReader.*, src/data/TerrainStore.cpp (BuildRaster ve LoadTriangles icindeki ForEachTriangle lambdalari), src/data/TerrainRaster.cpp (FillTriangle, BuildDetailImage, FinishPixel), src/data/TerrainTriangles.*.
+Tamam şimdi son durumu görebilmen için öncelikle sana son pushdan beri benim senin göremediğin kendi iş bilgisayarımda neler yapıldığını anlatan son durum değişiklik dosyasını vericem:
 
-Teshis (yuksek olasilik, once dogrula):
-- Sorun ucgenlemede degil, sinif boyamada. VFR (Elevation) ve IFR (LandWater) stilleri arazi sinifini kullanmiyor ve temiz; ikisinden VFR'da golge de var. Yani kaynak golge/rakim degil, TerrainClass renkleri.
-- DSF'te ayni ucgenlerin ustune "border" (gecis) patch'leri cizilir; X-Plane bunlari kose basina alfa ile yumusak karistirir. Bizim kod overlay olmayan TUM patch'leri tam opak boyuyor (TerrainStore.cpp, iki yerde: mPatchFlags & kPatchFlagOverlay == 0 kosulu). Sonra gelen patch oncekini eziyor, border'lar keskin kenarli yabanci renk ucgenler olarak gorunuyor.
-- DsfReader sadece ilk 3 duzlemi (lon, lat, elev) okuyor (Pool::mPlanes[3]); border alfa duzlemi atlaniyor ve DsfTriangle havuzun duzlem sayisini tasimiyor.
-- Uzaktan BuildImage ornekleri ortaladigi icin gizleniyor; seviye 4/5 (BuildDetailImage) ucgenleri birebir boyadigi icin belirginlesiyor.
+# GitHub'a göre yerel değişiklikler (0.14)
 
-1. adim, dogrulama (tahmin etme, gercek dosyaya bak; proje kurali):
-- tools/dsfinfo ile bir demo DSF'te (ornegin +47-122) her patch icin flags (physical/overlay), havuz duzlem sayisi (mPlaneCount) ve arazi adini listele. Ucgen sayisini (flags, plane count) ciftine gore say.
-- Beklenti (dogrulanacak): taban patch'ler physical=1; border patch'ler physical=0, overlay=0 ve havuzlari fazladan alfa duzlemli (5 yerine 6, ya da s/t ile 7 yerine 8). Hangi duzlemin alfa oldugunu DSF spesifikasyonu ve dosyayla teyit et.
+Taban: GitHub `main` HEAD = `ca22558` ("Add architecture overview (MIMARI.md) and AI handoff notes (AGENTS.md)").
+Aşağıdaki liste, GitHub sürümü ile `C:\workspace\projects\xplane_map` arasındaki farkın özetidir.
+Derleme: MSVC /W4 uyarısız; `map_tests` 366 kontrol geçiyor. **0.14 X-Plane'de henüz denenmedi.**
 
-2. adim, hizli duzeltme:
-- DsfTriangle'a havuzun duzlem sayisini (veya bIsBorder) ekle; kenar ucgenlerini (border) FillTriangle / TerrainTriangles::Add'e hic verme, sadece taban patch'i boya.
-- Raster onbellek surumunu artir (eski .terrain dosyalari yeniden uretilsin).
-- Sonuc: rastgele ucgenler gider; siniflar arasi sinir hala ucgen kenari boyunca keskin kalir.
+## 1. Yeni dosyalar (kaynak kod)
 
-3. adim, dogru duzeltme (X-Plane gibi yumusak gecis):
-- DsfReader border alfa duzlemini de okusun (kose basina 0..1).
-- TerrainTriangles border ucgenlerini alfa ile saklasin.
-- BuildDetailImage: once taban siniflarini boya (bugunku gibi), sonra border ucgenlerini barisentrik alfa ile rengi karistirarak uygula (piksel basina tek sinif yerine renk birikimi gerekir; golge FinishPixel'deki kuralla ayni kalsin).
-- Kaba raster (sinif baytlari) icin: border ucgeninde ortalama alfa >= 0.5 ise border sinifini yaz.
+- **`src/gfx/ContextVertexArray.*`** — OpenGL 3.3 VAO yönetimi, bağlam (context) başına ayrı:
+  pop-out pencere açılıp kapanınca VAO durumunun bozulması düzeltildi (pop-out çökme/kararma düzeltmesi).
+- **`src/data/TerrainTriangles.*`** — DSF arazi üçgenlerini 1/32° parçalara indeksleyen depo;
+  zemin detay seviyesi 4/5 çizimini besler.
+- **`src/ui/ToolPalette.*`** — Yüzen çizim araçları paleti (Pan / Point / Route / Region + Finish / Undo / Clear).
+  Başlığından sürüklenir, seçili araca katlanır; yeri `map_settings.ini` `[tools]` altında saklanır.
 
-Ek, istege bagli:
-- Benzer siniflarin renklerini yaklastir (terrain_colors.ini / TerrainPalette), ornegin tarla ile cayir.
-- Mesh'i zoom'a gore yeniden ucgenlemek bu soruna cozum degil.
+## 2. Değişen dosyalar
 
-Kod standardi: m/p/t/k/g onekleri, suslu parantez alt satirda, yorumlar Turkce ASCII, 120 karakter sinir. tests/tests.cpp'ye border'in atlandigini/karistirildigini sinayan bir kontrol ekle.
+- **`src/Layer.h`** — Alt katman sistemi: `Layer::AddSubLayer`, `SubLayer` yapısı,
+  `IsSubLayerVisible`. Panelde katmanın altında açılır liste; ayar anahtarı `<katman>.<alt>` (ör. `runways.paved`).
+- **`src/LayerManager.*`** — Alt katman görünürlüklerinin kaydı/yüklenmesi, etiket önceliği.
+- **`src/MapWindow.*`** — Yüzen paletin bağlanması (fare takibi, tıklama yönlendirme), pop-out düzeltmesi.
+- **`src/ui/LayerPanel.*`** — Grup > katman > alt katman üç seviyeli liste; varsayılan katlı,
+  tekerlekle kaydırma. (+246 satır)
+- **`src/ui/Toolbar.*`** — Çizim araçları düğmesi paleti açar hâle getirildi; gruplar arası ayırıcı.
+- **`src/gfx/Canvas.*`** — `DrawStatic`'e çizgi kalınlığı parametresi (`glLineWidth`);
+  geometri çizimlerinden önce durum kurallarının yeniden düzenlenmesi.
+- **`src/gfx/StaticMesh.*`, `Texture.*`, `GlApi.*`** — Çizgi kalınlığı desteği + VAO/bağlam düzenlemeleri.
+- **`src/data/TerrainStore.*`** — Zemin seviye sistemi (`kLevelCount=6`, detay 4, ince 5),
+  üçgen yükleme (`LoadTriangles`, `TrianglesFor`), seviye başına önbellek.
+- **`src/data/TerrainRaster.*`** — `BuildDetailImage` (1/32° parçayı DSF üçgenlerinden boyama),
+  `BleedTransparent` (kenar renk taşırma), `FinishPixel` (gölge/kaplama kuralları), önbellek sürümü 2.
+- **`src/layers/TerrainLayer.*`** — Seviye seçimi (8000 / 40000 px/derece eşikleri),
+  `DrawDetailChunks` (detay parçalarının çizimi).
+- **`src/layers/RunwayLayer.cpp`, `AirportSurfaceLayer.cpp`, `AirportObjectsLayer.cpp`,
+  `DrawingLayer.cpp`** — Alt katmanlara bölme (pistler paved/unpaved/water + markings/numbers/overruns;
+  yüzeyler boundary/pavement_edges/markings; nesneler beacons/gates/hangars/helipads/lighting/starts/windsocks;
+  çizimler points/routes/regions/labels) + kritik çizgiler 2 px.
+- **`tools/preview/PreviewMain.cpp`** — Yeni araçlarla önizleme desteği (`--show/--hide/--panel`,
+  palet çizimi); C4456 için yerel değişken `tToolPalette` olarak yeniden adlandırıldı.
+- **`tests/tests.cpp`** — +107 satır: `TestSubLayers`, zemin seviye 4/5, kenar taşması (bleed)
+  ve parça hash kontrolleri. Toplam kontrol sayısı 355 → 366.
+- **`CMakeLists.txt`** — Yeni kaynaklar derlemeye eklendi: `TerrainTriangles.cpp`,
+  `ContextVertexArray.cpp`, `ToolPalette.cpp` (eklenti + önizleme hedeflerine).
+
+## 3. Bugünkü ek (zemin artefaktı teşhisi)
+
+- **`src/data/DsfReader.h/.cpp`** — `DsfTriangle`'a havuzun düzlem sayısını taşıyan
+  `mPlaneCount` alanı eklendi (border/alfa düzlemi tespiti için).
+- **`tools/dsfinfo/DsfInfoMain.cpp`** — `dsf_info` çıktısına "patch flag × havuz düzlem sayısı"
+  dökümü eklendi. Teşhis sonucu: demo DSF'lerinde border patch (flags=0) yok;
+  tüm üçgenler fiziksel (1) veya overlay (2). Yani "yabancı üçgenler" aslında DSF'in
+  gerçek arazi sınıf yamaları (kar/buz, kaya, çalı-çayır mozaiği) — düz renk + keskin
+  kenarla boyandığı için rahatsız edici görünüyor. Düzeltme seçenekleri kullanıcıyla görüşülüyor.
+
+## 4. Dokümanlar
+
+- **`CLAUDE.md`** — 0.14 girişi (pop-out, seviye 4, alt katmanlar, 2 px çizgiler, ToolPalette).
+- **`MIMARI.md`, `README.md`** — `src/ui/` tablosu ToolPalette ve alt katmanlı LayerPanel'i yansıtacak şekilde güncellendi.
+- **`xplmap_notes.txt`** — not dosyası eklendi.
+- **`f1.txt`, `f2.txt`, `f3.txt`** — 0.14 yamalarının kendisi (başvuru için depoda tutuluyor; istenirse commit'te hariç tutulabilir).
+
+## 5. Depo düzeni
+
+- `legacy/xplmmap_prototype/` → **`_eski_kod/0.3_stilli_proje/`** olarak taşındı (eski prototip
+  kaynakları, README'ler ve önceden derlenmiş win.xpl dahil temizlendi/yeniden düzenlendi).
+- **`_eski_kod/A1_opengl_denemesi/`** ve `_eski_kod/plugin.cpp/.h` eklendi (eski OpenGL denemeleri arşivi).
+
+## Test durumu
+
+- `map_tests`: **366 kontrol geçiyor, 0 başarısız** (355 → 366; alt katman + seviye 4/5 testleri eklendi).
+- `map_preview` duman testi: "terrain detail +47-123: 281579 triangles, 11 MB in 1.0 s" — seviye 4/5 yolu çalışıyor.
+- X-Plane testi (kullanıcıya ait): alt katman listesi, çizim paleti, 2 px çizgiler, Seattle kıyısı
+  zoom 14-16, pop-out aç/kapa. Henüz yapılmadı.
+
+
+İş yerimde kaba dsf kıta içi keskin çizgili sınırlar problemi ile de ilgili dediğini ilettim ancak yapılan araştırma sonucu görüş şu şekilde:(kesin değil hatalı olabilir denenmedi henuz.)
+
+Teşhis sonuçları — güçlü AI'ın planı gerçek veriyle doğrulanamadı.
+1. Border hipotezi bu DSF'lerde geçerli değil. dsf_info'ya "patch flag × havuz düzlem sayısı" dökümü ekleyip +58-135.dsf'in tamamını saydırdım: (Image 1)
+Ne flags=0 ("ne fiziksel ne overlay", yani border) üçgen var ne de fazladan alfa düzlemli havuz. Güçlü AI'ın 2. ve 3. adımları (border üçgenlerini atla, alfa ile harmanla) bu veriye uygulanamaz — uygulasak hiçbir şey değişmezdi. Plandan saptığım yer bu: 1. adım (doğrulama) çalıştırıldı ve hipotezi çürüttü, o yüzden 2-3. adımlar uygulanmadı. Yapılan kalıcı eklemeler: DsfTriangle'a mPlaneCount alanı ve dsf_info'ya flag×düzlem dökümü (ileride biçim incelemesine yarar, derleme /W4 uyarısız, 366 test geçiyor).
+2. Asıl neden: sınıf mozaiği — ve gerçek veri. Önizleme, sizin ekran görüntülerinizdeki bölgelerde aynı parçaları üretiyor (sorun X-Plane'e özel değil). Aynı merkezde zoom 13.3 (kaba raster yolu) da aynı yamaları gösteriyor — yani üçgenleme ya da detay yolu hatası değil. Yamalar DSF base mesh'inin gerçek arazi sınıfları: Juneau sırtlarındaki beyazlar gerçek kar/buz yamaları, yeşil lekeler orman parçaları, zeytin/ten arkaplan çalı/çayır mozaiği. Gustavus kıyısındaki ten parçaları da gerçek çalı/çakıl yamaları. X-Plane'in sahnesinde bunlar doğal görünür çünkü dokular + yumuşak geçişler var; biz düz renk + keskin kenar çiziyoruz, üstelik detay yolunda piksel başına tek sınıf boyanıyor (kaba yol ortalamalar aldığı için yumuşak). Üçgenleme hesabı yeniden yapılmamalı — bu soruna çözüm değil.
+3. Renkler de katkıda bulunuyor: zeytin/tan ailesi (çalı/çayır/çorak/tundra) ile koyu orman yeşili arasındaki kontrast mozaiği "kamufle deseni" gibi gösteriyor. terrain_colors.ini default değerlerle geliyor, kullanıcı özeli yok.
+Çözüm seçenekleri
+- A) Kenar yumuşatma: detay parça görüntülerinde sınıf renklerini küçük pencerede harmanlamak (kaba yolun doğal yumuşaklığını detay yoluna taşımak). Örnek görsel: C:\Users\egakkanat\AppData\Local\Temp\opencode\jnu_z14_blur2.png (mevcut hâli: jnu_z14.png ile karşılaştırın).
+- B) Renk harmonizasyonu: zeytin/tan ailesinin tonlarını birbirine ve ormana yaklaştırmak — yamalar kalır ama kontrast düşer, kod değişikliği bile gerekmez.
+- C) A+B birlikte (benim önerim): kenarlar yumuşar + kontrast düşer; en doğal görünüm.
+- D) Sınıf birleştirme (agresif): çalı/çayır/çorak/tundra'yı tek "açık arazi" sınıfına katmak — yama sayısı belirgin azalır ama Scenery modunun bilgi değeri azalır.
+
+Durumu bulguları ve sana attığım scenery görünümündeki ekran görüntülerini yorumla. Nihai çözüm yolunu belirle sonra çözüm için kod güncelleme rehberini yazalım çözümünü onaylarsam.
