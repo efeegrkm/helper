@@ -1,1 +1,511 @@
-[Image 1] valla güzel su kara sınırları net low pass orlara etki etmemiş. Ancak havalimanı içeriğini görebildiğim yakınlık seviyesinde etraf zemini aşırı blurlu oluyor. Yani buna yapabileceğimiz bişey var bilmiyorum o zoom seviyesinde elimizde kalite seviyesi bu ya üçgen üçgen olacak ya da böyle olacak diyebilirsin ama açık söylemek gerekirse çirkin duruyor acaba çok mu abarttık üçgenler çıkmayacak derken bluru? [Image 2] Biraz azaltıp deneyelim mi? üçgenlerin zor belli oldugu ve etrafın detayların çok kaybolup blurlaşmadığı ideal blur seviyesini mi bulmak lazım ki veya sadece karada bulunup kara su arası kenar olmayıp keskin düz çizgi şeklinde geçen yerlere minimal o bolgede etki edip abes kaçmayacak şekilde mi low pass atmak lazım bi görüntü işleme katmanından geçirip ne düşünüyorsun ne yapılabilir. Bu sorun kullandığımız dsflerin bu şekilde yakından görüntülenmek için tasarlanmamasından mı kaynaklanıyor? Bir de airport objectlerin görüntülenmesi için bazılarının fazla yakınına girmemiz gerkiyor gereğinden. Edge taxi lights papi vasi için 1 scroll daha uzak gateler vs 2 scroll uzaktan da gözlenebilse daha iyi olur.Ayrıca şu an var olan son 3 en yakın scroll seviyesi engellensin okadar yakından bakılamasın. t
+# Map Plugin 0.16: yakın zoom'da zemin (blur yerine sınır bükme)
+
+Bu belge, 0.15 üzerine yapılacak değişikliklerin uygulama rehberidir. Taban: 0.15
+düzeltme günlüğündeki hal. Orada şunlar vardı:
+- `LandColorField`, `PlanLandBlend`, `kMaxReachPixels = 24`, `kMaxReachCells = 8`;
+- palet v2, `[blend] meters`;
+- yeni zoom eşikleri, `kMaxZoom = 16.5`.
+
+Kod standardı her zamanki gibi:
+- önekler `m`/`p`/`t`/`k`/`g`;
+- süslü parantez alt satırda, tek satırlık `if` de parantezli;
+- yorumlar Türkçe ASCII, satır en çok 120 karakter;
+- `/W4` uyarısız, X-Plane'e bağımlı olmayan kod testli.
+
+---
+
+## 1. Durum ve karar
+
+**Kullanıcı geri bildirimi (0.15, X-Plane):**
+- Kara/su sınırları net, iyi.
+- Havalimanı ayrıntılarının göründüğü zoom'da (13.5–16.5) zemin aşırı bulanık.
+- Keskin çizilen havalimanı (OpenGL vektör) bulanık zeminin üstünde göze batıyor.
+
+**Teşhis:**
+- DSF arazi türü bilgisi kaba. Kenarı yüzlerce metre olan bir üçgenin tamamı tek tür. Yakın zoom'da gösterilecek gerçek ayrıntı yok.
+- Üçgeni rahatsız edici yapan şey bulanık olmaması değil, **düz kenarları ve sivri köşeleri**.
+- Blur bunu her yeri eşit yumuşatarak saklıyor. Göz bunu "odak dışı" algılıyor. Miktarı azaltınca üçgenler geri geliyor.
+- X-Plane 3D sahnede sınırları düzensiz kenar maskeleriyle saklar. Bizim yapacağımız da buna benzer.
+
+**Karar:** Üç değişiklik, hepsi sadece Scenery stili (`TerrainStyle::Classes`).
+
+| # | Değişiklik | Etki |
+|---|---|---|
+| A | `kMaxReachPixels` ini ayarı olur (`[blend] max_pixels`), varsayılan 24 → **5** | Yakın seviyelerde blur sadece kenar yumuşatma (AA) kadar kalır. Uzak ve orta zoom'daki 150 m yumuşatma aynen kalır |
+| B | **Sınır bükme (domain warp):** sınıf okunurken bakılan nokta, coğrafi koordinata bağlı yumuşak gürültüyle on metrelerce kaydırılır; sadece kara–kara | Düz kenar ve sivri köşeler doğal, düzensiz kıvrımlara döner. Zemin keskin kalır. Kıyı değişmez |
+| C | **Yakın zoom'da sınıf renklerini birbirine yaklaştırmak:** piksel boyu küçüldükçe kara sınıflarının renkleri ortak bir kara tonuna doğru %30'a kadar karışır (kar ve su hariç) | Zemin sakin bir arka plan olur; orman/çayır/şehir hâlâ ayırt edilir |
+
+Sentetik karşılaştırma görüntüsü: `zemin_yakin_zoom_karsilastirma.png` (1 = 0.14
+keskin, 2 = 0.15 blur, 3 = az blur, 4 = bu rehber: bükme + hafif AA).
+
+Hepsinde ortak kurallar:
+- Su ve kıyı hiçbir değişiklikten etkilenmez.
+- Gölge en son eklenir (`FinishPixel` aynı kalır).
+- Gürültü coğrafi koordinattan üretilir. Bütün seviyelerde ve parçalarda aynı sonucu verir; dikiş ya da seviye geçişinde sıçrama olmaz.
+
+---
+
+## 2. Değişiklik A: `[blend] max_pixels`
+
+### `src/data/TerrainClasses.h/.cpp` (`TerrainPalette`)
+- Üye: `double mBlendMaxPixels;` Varsayılan `kDefaultBlendMaxPixels = 5.0`, aralık `0..64`.
+- Erişimciler: `double BlendMaxPixels() const;` ve `void SetBlendMaxPixels(double pPixels);` (clamp).
+- `Load`: `[blend] max_pixels` okunur ve sınırlanır. Palet sürümüne bağlı değildir; renklerden bağımsız her zaman okunur.
+- `Save`: `pSettings.SetDouble("blend", "max_pixels", mBlendMaxPixels);`
+
+### `src/data/LandColorField.h/.cpp`
+- `kMaxReachPixels` sabiti kaldırılır. `PlanLandBlend`'e parametre eklenir:
+
+```cpp
+// pMaxReachPixels: erimin doku pikseli cinsinden tavani (0 = tavan yok). Yakin seviyelerde blur'u
+// kenar yumusatma duzeyinde tutar; uzak seviyelerde metre degeri zaten bu tavanin altindadir.
+LandBlendPlan PlanLandBlend(double pMeters, double pMetersPerPixelX, double pMetersPerPixelY,
+                            double pMaxReachPixels);
+```
+
+- İçeride, şu an `kMaxReachPixels` kullanılan yerde `pMaxReachPixels > 0` ise
+  `tReachX`/`tReachY` bu değere sınırlanır. Mevcut mantık aynı kalır; sadece sabit
+  parametre oldu.
+- `TerrainRaster.cpp` içindeki `PlanForImage` çağrısına `pPalette.BlendMaxPixels()` geçirilir.
+- Mevcut testlerde `PlanLandBlend(...)` çağrılarına 4. parametre olarak eski davranış
+  için `24.0` verilir. Yeni bir kontrol eklenir: `max_pixels = 5` iken seviye 5 ölçeğinde
+  (`0.58`, `0.85` m) erim en çok 5 piksel.
+
+### `src/Plugin.cpp`: ortak yorum metni
+Yorum sabitine bir satır eklenir (İngilizce):
+
+```
+"[blend] max_pixels = cap of the blend radius in texture pixels at close zoom (default 5; 0 = no cap).\n"
+```
+
+---
+
+## 3. Değişiklik B: sınır bükme (domain warp)
+
+### 3.1 Fikir
+Bir kara pikselinin sınıfı, kendi yerinden değil, ondan `(dx, dy)` metre ötedeki
+noktadan okunur. `(dx, dy)` coğrafi koordinatın yumuşak bir fonksiyonu (çok oktavlı
+değer gürültüsü, fBm), genliği ~65 m. Sonuç:
+- Sınıf sınırları kendi etrafında düzensizce kıvrılır. Düz kenar ve sivri köşe kalmaz.
+- Sınıf alanlarının yeri ve büyüklüğü değişmez (kayma ortalama sıfır).
+- **Kara–kara kuralı:** Sadece pikselin kendi sınıfı karaysa **ve** okunan sınıf da
+  karaysa (None ve Water değil) yeni sınıf kullanılır. Böylece su hiç yer değiştirmez,
+  kıyı aynen kalır.
+
+### 3.2 Yeni dosyalar: `src/data/TerrainNoise.h/.cpp`
+X-Plane'e bağımlı değil, testli. `CMakeLists.txt`'de `LandColorField.cpp`'nin
+bulunduğu her hedefe (eklenti, `map_tests`, `map_preview`) eklenir.
+
+**`TerrainNoise.h`**
+
+```cpp
+// TerrainNoise.h
+// Zemin dokusunda arazi sinifi sinirlarini dogal gostermek icin cografi koordinata
+// bagli, deterministik yumusak gurultu (deger gurultusu + fBm). X-Plane'e bagimli DEGIL.
+//
+// Neden: DSF arazi turu ucgen basina; yakin zoom'da duz kenarlar ve sivri koseler
+// gorunur. Sinif okunurken bakilan nokta bu gurultuyle birkac on metre kaydirilir
+// ("domain warp"): sinirlar kivrilir, zemin keskin kalir. Gurultu enlem/boylamdan
+// uretildigi icin her seviyede ve her parcada ayni sonucu verir (dikis / sicrama yok).
+#pragma once
+
+#include <cstdint>
+
+struct TerrainWarpParams
+{
+    double mAmplitudeMeters = 65.0;    // en buyuk kayma (0 = kapali)
+    double mWavelengthMeters = 250.0;  // en kaba oktavin dalga boyu
+    int mOctaves = 3;
+};
+
+// Noktanin kayma vektoru (metre; dogu ve kuzey). |kayma| <= mAmplitudeMeters.
+void TerrainWarpOffset(double pLon, double pLat, const TerrainWarpParams& pParams, double* pEastMeters,
+                       double* pNorthMeters);
+
+// Test ve ayar icin: tek kanal fBm degeri, yaklasik [-1, 1]
+double TerrainNoise(double pX, double pY, uint32_t pSeed, int pOctaves);
+```
+
+**`TerrainNoise.cpp`**
+
+```cpp
+// TerrainNoise.cpp
+#include "data/TerrainNoise.h"
+
+#include <cmath>
+
+namespace
+{
+
+const double kMetersPerDegree = 111320.0;
+const double kLacunarity = 2.3;  // oktavlar arasi frekans carpani (2 yerine: duzenli izgara izi olmasin)
+const double kGain = 0.5;
+const uint32_t kSeedEast = 0x5EEDu;
+const uint32_t kSeedNorth = 0xB0A7u;
+
+// Tam sayi izgara noktasinin [-1, 1] degeri (splitmix64 benzeri karistirma)
+double LatticeValue(int64_t pX, int64_t pY, uint32_t pSeed)
+{
+    uint64_t tHash = static_cast<uint64_t>(pX) * 0x9E3779B97F4A7C15ull ^
+                     static_cast<uint64_t>(pY) * 0xC2B2AE3D27D4EB4Full ^
+                     static_cast<uint64_t>(pSeed) * 0x165667B19E3779F9ull;
+    tHash ^= tHash >> 33;
+    tHash *= 0xFF51AFD7ED558CCDull;
+    tHash ^= tHash >> 33;
+    tHash *= 0xC4CEB9FE1A85EC53ull;
+    tHash ^= tHash >> 33;
+    return static_cast<double>(tHash >> 11) * (2.0 / 9007199254740992.0) - 1.0;  // 53 bit -> [-1, 1)
+}
+
+double Fade(double pT)
+{
+    return pT * pT * pT * (pT * (pT * 6.0 - 15.0) + 10.0);  // 5. derece: turev surekli, izgara izi yok
+}
+
+double ValueNoise(double pX, double pY, uint32_t pSeed)
+{
+    const double tFloorX = std::floor(pX);
+    const double tFloorY = std::floor(pY);
+    const int64_t tX = static_cast<int64_t>(tFloorX);
+    const int64_t tY = static_cast<int64_t>(tFloorY);
+    const double tU = Fade(pX - tFloorX);
+    const double tV = Fade(pY - tFloorY);
+    const double tA = LatticeValue(tX, tY, pSeed);
+    const double tB = LatticeValue(tX + 1, tY, pSeed);
+    const double tC = LatticeValue(tX, tY + 1, pSeed);
+    const double tD = LatticeValue(tX + 1, tY + 1, pSeed);
+    return (tA + (tB - tA) * tU) + ((tC + (tD - tC) * tU) - (tA + (tB - tA) * tU)) * tV;
+}
+
+}  // namespace
+
+double TerrainNoise(double pX, double pY, uint32_t pSeed, int pOctaves)
+{
+    double tSum = 0.0;
+    double tNorm = 0.0;
+    double tAmplitude = 1.0;
+    double tFrequency = 1.0;
+    for (int tOctave = 0; tOctave < pOctaves; ++tOctave)
+    {
+        // Her oktav kaydirilmis: oktavlarin izgara noktalari ust uste binmesin
+        tSum += tAmplitude * ValueNoise(pX * tFrequency + tOctave * 17.31, pY * tFrequency - tOctave * 9.77,
+                                        pSeed + static_cast<uint32_t>(tOctave) * 101u);
+        tNorm += tAmplitude;
+        tAmplitude *= kGain;
+        tFrequency *= kLacunarity;
+    }
+    return tNorm > 0.0 ? tSum / tNorm : 0.0;
+}
+
+void TerrainWarpOffset(double pLon, double pLat, const TerrainWarpParams& pParams, double* pEastMeters,
+                       double* pNorthMeters)
+{
+    *pEastMeters = 0.0;
+    *pNorthMeters = 0.0;
+    if (pParams.mAmplitudeMeters <= 0.0 || pParams.mWavelengthMeters <= 0.0)
+    {
+        return;
+    }
+    // Metre benzeri duzlem: dogu = boylam * cos(enlem) (noktanin KENDI enlemi: karo sinirlarinda surekli)
+    const double tX = pLon * kMetersPerDegree * std::cos(pLat * 3.14159265358979323846 / 180.0) /
+                      pParams.mWavelengthMeters;
+    const double tY = pLat * kMetersPerDegree / pParams.mWavelengthMeters;
+    *pEastMeters = TerrainNoise(tX, tY, kSeedEast, pParams.mOctaves) * pParams.mAmplitudeMeters;
+    *pNorthMeters = TerrainNoise(tX, tY, kSeedNorth, pParams.mOctaves) * pParams.mAmplitudeMeters;
+}
+```
+
+Notlar:
+- `ValueNoise` sonucu `[-1, 1]` içinde. fBm normalize olduğu için kayma genliği aşmaz.
+  Pay hesabı buna dayanır.
+- Boylam 180°'de süreksiz. Zemin karoları zaten tarih çizgisini aşmıyor; sorun değil.
+
+### 3.3 Ayarlar (`TerrainPalette`)
+- `[warp] meters` (varsayılan 65, aralık 0..300; 0 = kapalı).
+- `[warp] wavelength` (varsayılan 250, aralık 50..2000).
+- Üye: `TerrainWarpParams mWarp;`, erişimci `const TerrainWarpParams& Warp() const;`, test için `SetWarp(...)`.
+- `Load` ve `Save` A'daki gibi. Yorum metnine satır eklenir:
+
+```
+"[warp] meters / wavelength = natural (curved) borders between land classes; 0 = straight triangle edges.\n"
+```
+
+### 3.4 Plan: ne zaman, ne kadar pay
+`TerrainRaster.cpp` anonim namespace'e:
+
+```cpp
+// Bukme plani: genlik pikselin ~0,75'inden kucukse etkisiz (uzak seviyeler)
+struct WarpPlan
+{
+    bool mActive = false;
+    int mPad = 0;   // cikti pikseli: en buyuk kayma + 1
+    int mStep = 1;  // kayma alaninin hesaplandigi izgara adimi (piksel), arasi cift dogrusal
+};
+
+WarpPlan PlanWarp(const TerrainPalette& pPalette, const TerrainImageStyle& pStyle, double pMetersPerPixelX,
+                  double pMetersPerPixelY)
+{
+    WarpPlan tPlan;
+    const TerrainWarpParams& tWarp = pPalette.Warp();
+    if (pStyle.mStyle != TerrainStyle::Classes || tWarp.mAmplitudeMeters <= 0.0)
+    {
+        return tPlan;
+    }
+    const double tMinPixel = std::min(pMetersPerPixelX, pMetersPerPixelY);
+    if (tWarp.mAmplitudeMeters < 0.75 * std::max(pMetersPerPixelX, pMetersPerPixelY))
+    {
+        return tPlan;
+    }
+    tPlan.mActive = true;
+    tPlan.mPad = static_cast<int>(std::ceil(tWarp.mAmplitudeMeters / tMinPixel)) + 1;
+    // En ince oktavin dalga boyu / 6 piksel adim yeterli (alan yumusak); 1..16
+    const double tFinest = tWarp.mWavelengthMeters / std::pow(2.3, tWarp.mOctaves - 1);
+    tPlan.mStep = std::clamp(static_cast<int>(tFinest / tMinPixel / 6.0), 1, 16);
+    return tPlan;
+}
+```
+
+Örnek değerler (enlem 47, 65 m / 250 m / 3 oktav):
+
+| Seviye | m/px | Pay | Adım |
+|---|---|---|---|
+| 2 | ~108 | etkisiz | – |
+| 3 | ~27 (doğu-batı ~18) | ~5 | 1 |
+| 4 | ~3,4 (doğu-batı ~2,3) | ~30 | 3 |
+| 5 | ~0,85 (doğu-batı ~0,58) | ~113 | 13 |
+
+### 3.5 Kayma alanı (ortak yardımcı)
+Pay dahil dokunun her pikseli için kaymayı piksel cinsinden veren küçük bir ızgara:
+
+```cpp
+// Payli dokunun (pPadded x pPadded) piksel basina kaymasi (piksel; +x dogu, +y GUNEY = satir artar).
+// Izgara pStep adimla hesaplanir, arasi cift dogrusal okunur.
+class WarpField
+{
+public:
+    // pLonOf / pLatOf: payli dokunun (sutun, satir) piksel MERKEZININ boylam / enlemi
+    template <typename TLonOf, typename TLatOf>
+    void Build(int pPadded, int pStep, const TerrainWarpParams& pParams, double pMetersPerPixelX,
+               double pMetersPerPixelY, TLonOf pLonOf, TLatOf pLatOf);
+    // Kayma (piksel); izgara disinda kenar degeri
+    void OffsetAt(int pColumn, int pRow, double* pDx, double* pDy) const;
+private:
+    int mCells = 0;
+    int mStep = 1;
+    std::vector<float> mDx;
+    std::vector<float> mDy;
+};
+```
+
+- `Build`: `mCells = pPadded / pStep + 2`. Her ızgara noktası `(i * pStep, j * pStep)` için
+  `TerrainWarpOffset(lon, lat)` çağrılır. Sonuç `mDx = east / pMetersPerPixelX`,
+  `mDy = -north / pMetersPerPixelY` (kuzey = satır azalır).
+- `OffsetAt`: `(pColumn / mStep, pRow / mStep)` hücresinde çift doğrusal okuma.
+- `TerrainRaster.cpp` içinde anonim namespace'te ya da `TerrainNoise.h`'de durabilir.
+  Testlenecekse header'a konur.
+
+### 3.6 `BuildDetailImage` (seviye 4–5)
+Toplam pay = bükme payı + blur payı: `tPad = tWarpPlan.mPad + tBlendPlan.mPad`.
+Üçgen toplama (komşu parçalar) zaten `tPad` ile çalışıyor; değişmez, sadece pay büyür.
+
+1. `tCells` payli olarak üçgenlerden boyanır (mevcut kod).
+2. **Bükülmüş sınıf tamponu** `tWarped` (aynı boyut) oluşturulur:
+   - Her `(c, r)` için `tOwn = tCells[r][c]`.
+   - `tOwn` kara ise:
+     - kaymayı `OffsetAt(c, r)` ile al;
+     - `(c + dx, r + dy)` noktasını en yakın tam sayıya yuvarla ve `[0, tPadded)` içine sınırla;
+     - `tOther` = o hücrenin sınıfı;
+     - `tOther` de karaysa `tWarped = tOther`, değilse `tOwn`.
+   - `tOwn` kara değilse (Water, None) `tWarped = tOwn`.
+   - `lon/lat` fonksiyonları: `lon = mWest + (tChunkColumn + (c - tPad + 0.5) / pOutSize) / tChunks`; `lat = mSouth + 1 - (tChunkRow + (r - tPad + 0.5) / pOutSize) / tChunks`.
+3. Blur alanı (`LandColorField`) artık `tCells` yerine **`tWarped`**'dan doldurulur.
+4. İç piksel rengi `tWarped[(tRow + tPad)][(tColumn + tPad)]` sınıfından okunur. Kara
+   ise renk `LandColorField::ColorAt`'ten (mevcut kural).
+5. `FinishPixel`'e giden kara/su sayımı **`tCells`'ten** (kendi sınıfından) alınır.
+   Bükme kara/suyu hiç değiştirmediği için ikisi zaten aynı; bunu bir yorumla belirtin.
+
+Kenar notu: Pay bölgesinin en dış `tWarpPlan.mPad` pikselinde kayma tamponun dışına
+düşebilir (sınırlama ile kenar okunur). Bu pikseller sadece blur'un kaynağıdır ve
+blur payının içinde kalırlar. İç piksellerin sonucunu etkilemez.
+
+### 3.7 `BuildImage` (seviye 0–3; sınıf raster'ından)
+Örnekler raster hücreleridir (1/4096°).
+- **Plan:** `PlanWarp(..., tBlockX / kSize * kMetersPerDegree * cos, tBlockY / kSize * kMetersPerDegree)`. Uygulamada sadece seviye 3'te aktif olur.
+- **Toplama** (blur alanı için payli döngü) ve **iç döngü**, her örnekte `ClassAt(tX, tY)` yerine şu yardımcıyı çağırır:
+
+```cpp
+// Bukulmus sinif: kendi sinifi karaysa ve kaydirilmis noktadaki de karaysa o, yoksa kendisi.
+TerrainClass TerrainRaster::WarpedClassAt(int pX, int pY, const WarpPlan& pPlan, const TerrainWarpParams& pParams,
+                                          double pCellMetersX, double pCellMetersY) const;
+```
+
+  - `lon = mWest + (pX + 0.5) / kSize`, `lat = mSouth + 1 - (pY + 0.5) / kSize`.
+  - Kayma hücre cinsinden: `dx = east / pCellMetersX`, `dy = -north / pCellMetersY`. `pCellMeters` = raster hücresinin metresi.
+  - Kaydırılan indeks `[0, kSize)` içine sınırlanır. Karo dışına bükme yok.
+  - Seviye 3'te çıktı pikseli = 1 raster hücresi. Raster hücresi başına `TerrainWarpOffset` çağrısı tek doku için 1024² ≈ 1 M çağrı demek. Bunu önlemek için `WarpField` burada da kullanılır: çıktı pikseli ızgarasında, `mStep` adımla.
+- Pay: `tPad = tWarpPlan.mPad + tBlendPlan.mPad`. Seviye 3'te ~5 + ~7.
+
+### 3.8 Maliyet
+- Bükme: payli piksel başına bir çift doğrusal okuma ve bir tampon okuması. Gürültü sadece ızgara noktalarında: seviye 5'te `(1024 + 2 * 120) / 13` ≈ 100² nokta × 2 kanal × 3 oktav, çok küçük.
+- Blur'un erimi 24 px'ten 5 px'e indiği için 0.15'teki blur maliyeti belirgin düşer.
+- Beklenti: toplam süre 0.15'tekinden düşük ya da yakın. 0.15'teki geçici benchmark ile seviye 3/4/5 tekrar ölçülsün ve günlüğe yazılsın.
+
+---
+
+## 4. Değişiklik C: yakın zoom'da sınıf renklerini birbirine yaklaştırmak
+
+### 4.1 Ne
+Kara sınıflarının renkleri, ortak bir **referans kara tonuna** doğru bir oranda
+karıştırılır. Oran piksel boyu küçüldükçe artar:
+- uzak zoom: 0;
+- seviye 3: hafif;
+- seviye 4–5: tam oran (varsayılan 0.30).
+
+Sınıflar birbirinden hâlâ ayırt edilir, ama kontrast azalır. Gölge aynen eklenir;
+rölyef etkilenmez.
+
+- **Karışmayanlar:** `Water` (kıyı), `SnowIce` (kar ve buz kimliğini korusun), `None`.
+- **Referans ton:** Paletten hesaplanan bitki örtüsü ortalaması: `ForestConifer`,
+  `ForestBroadleaf`, `Shrub`, `Grass`, `Crop`, `Land` renklerinin aritmetik ortalaması.
+  Palet v2 ile yaklaşık (77, 99, 66). Kullanıcı renkleri değiştirirse kendiliğinden uyar.
+
+### 4.2 Oranın piksel boyuna bağlanması
+Seviye numarasına değil, dokunun piksel boyuna bağlıdır. Seviye mantığına dokunmaz
+ve geçişte sıçrama azdır:
+
+```cpp
+// Yakin zoom sinif karisimi: piksel boyu 50 m ve ustu -> 0, 5 m ve alti -> tam oran; arasi logaritmik
+double CloseupMix(const TerrainPalette& pPalette, double pMetersPerPixel)
+{
+    const double tFull = pPalette.CloseupClassMix();
+    if (tFull <= 0.0)
+    {
+        return 0.0;
+    }
+    const double tT = (std::log(50.0) - std::log(pMetersPerPixel)) / (std::log(50.0) - std::log(5.0));
+    return tFull * std::clamp(tT, 0.0, 1.0);
+}
+```
+
+Oranlar: seviye 3 (~27 m) ≈ 0.08, seviye 4–5 = 0.30.
+
+### 4.3 Uygulama (`TerrainRaster.cpp`)
+`BuildImage` ve `BuildDetailImage`'in başında, Classes stili için, yerel bir renk
+tablosu hazırlanır. Sınıf rengi okunan **her yerde** (blur alanına ekleme ve iç piksel
+rengi) `pPalette.ColorOf(...)` yerine bu tablo kullanılır:
+
+```cpp
+// Bu doku icin sinif renkleri (yakin zoom'da referans kara tonuna dogru karisik)
+std::array<TerrainColor, kTerrainClassCount> MixedClassColors(const TerrainPalette& pPalette, double pMix)
+{
+    std::array<TerrainColor, kTerrainClassCount> tColors;
+    for (int tIndex = 0; tIndex < kTerrainClassCount; ++tIndex)
+    {
+        tColors[tIndex] = pPalette.ColorOf(static_cast<TerrainClass>(tIndex));
+    }
+    if (pMix <= 0.0)
+    {
+        return tColors;
+    }
+    const TerrainColor tReference = pPalette.ReferenceLandColor();
+    for (int tIndex = 0; tIndex < kTerrainClassCount; ++tIndex)
+    {
+        const TerrainClass tClass = static_cast<TerrainClass>(tIndex);
+        if (tClass == TerrainClass::None || tClass == TerrainClass::Water || tClass == TerrainClass::SnowIce)
+        {
+            continue;
+        }
+        TerrainColor& tColor = tColors[tIndex];
+        tColor.mR = static_cast<uint8_t>(std::lround(tColor.mR + (tReference.mR - tColor.mR) * pMix));
+        tColor.mG = static_cast<uint8_t>(std::lround(tColor.mG + (tReference.mG - tColor.mG) * pMix));
+        tColor.mB = static_cast<uint8_t>(std::lround(tColor.mB + (tReference.mB - tColor.mB) * pMix));
+    }
+    return tColors;
+}
+```
+
+- Piksel boyu: `BuildImage`'de `tBlockY / kSize * kMetersPerDegree`, `BuildDetailImage`'de `tDegreesPerPixel * kMetersPerDegree`. Kuzey-güney yönü kullanılır.
+- Su rengi (`FinishPixel` öncesi su toplamı) palet rengiyle kalır; tablo zaten suya dokunmuyor.
+
+### 4.4 Ayar (`TerrainPalette`)
+- `[closeup] class_mix` (varsayılan 0.30, aralık 0..0.8; 0 = kapalı). Üye `mCloseupClassMix`, erişimci `CloseupClassMix()`, `SetCloseupClassMix()`.
+- `TerrainColor ReferenceLandColor() const;` yukarıdaki 6 sınıfın ortalaması.
+- Yorum metnine satır eklenir:
+
+```
+"[closeup] class_mix = 0..0.8: at close zoom land class colors move this much toward one land tone (0 = off).\n"
+```
+
+---
+
+## 5. Testler (`tests/tests.cpp`)
+
+Yeni `TestTerrainWarp()` (`main`'de çağrılır) ve mevcut testlere ekler:
+
+1. **Gürültü:**
+   - Aynı girdi aynı değeri verir (deterministik).
+   - 10.000 rastgele noktada `|TerrainNoise| <= 1`.
+   - Ortalama `|ort| < 0.05`.
+   - Yakın iki nokta (dalga boyunun %1'i) arasındaki fark küçük (süreklilik, `< 0.1`; ölçülen en büyük ~0.047).
+2. **Kayma sınırı:** `TerrainWarpOffset` 10.000 noktada `hypot(east, north) <= amplitude * sqrt(2)`. Her bileşen `<= amplitude`.
+3. **Karo sınırında süreklilik:** `lat = 47.0 ± 1e-9` ve `lon = -122.0 ± 1e-9` için kayma farkı `< 1e-3` m.
+4. **Plan:**
+   - `PlanWarp` 108 m/px'te etkisiz.
+   - 27 m/px'te aktif, pay ≥ 3.
+   - 0.85 m/px'te pay ≥ 77 ve adım > 1.
+   - `[warp] meters = 0` iken hep etkisiz.
+5. **Kara–kara kuralı (`BuildDetailImage`):**
+   - Test karosu (su + orman + ikinci kara sınıfı) ile bükme açık ve kapalı iki görüntü.
+   - Su piksellerinin kümesi **birebir aynı**. Alfa ve su renk kanalları karşılaştırılır.
+   - Bükme açıkken kara–kara sınırının yakınındaki piksellerin bir kısmı sınıf değiştirmiş.
+6. **Dikiş yok:** 0.15'teki komşu parça testi, bükme açıkken de geçmeli (ortak kenar kanal başına ≤ 3).
+7. **Sınıf karışımı:**
+   - `CloseupMix` 100 m'de 0, 27 m'de 0..0.15 arası, 3 m'de tam oran.
+   - `MixedClassColors(..., 0.3)`: su ve kar değişmez. Orman rengi referansa yaklaşmış (her kanal arada). `0.0` ile tablo paletle aynı.
+8. **Ayarlar:**
+   - `[blend] max_pixels`, `[warp] meters/wavelength`, `[closeup] class_mix` okunup sınırlanıyor (aralık dışı değer → sınır).
+   - `Save` → `Load` aynı değerleri veriyor.
+
+Mevcut testler: Yakın seviyede kesin sınıf rengi kontrol eden bir test varsa o testte
+`SetWarp({0, ...})` ve `SetCloseupClassMix(0)` yapılır. Sebebi yorumla yazılır.
+
+---
+
+## 6. Doğrulama ve ayar
+
+**Önizleme (`map_preview`), aynı yerler, 0.15 ile karşılaştırma:**
+- KSEA z13.5 / z15 / z16.5;
+- Juneau z14 (kar kenarları);
+- Gustavus kıyısı z14;
+- Whidbey z12;
+- Juneau z8.5 (değişmemeli).
+
+**Bakılacaklar:**
+- Yakın zoom'da zemin keskin mi (blur hissi kalktı mı)?
+- Üçgen kenarı ve köşesi kayboldu mu?
+- Bükülmüş sınırlarda "dalga dalga" yapay bir desen görünüyor mu? Görünüyorsa önce `wavelength` 250 → 350, sonra `meters` 65 → 45.
+- Kıyı birebir aynı mı?
+- Seviye 3→4 geçişinde ton sıçraması var mı? Varsa `class_mix` 0.30 → 0.20.
+- Kar sırtları (Juneau) doğal mı?
+
+**Süre:** Seviye 3/4/5 dokusu için geçici benchmark tekrar çalıştırılıp günlüğe yazılsın.
+
+**X-Plane test listesi (kullanıcı):**
+1. KSEA çevresi z13.5–16.5: zemin net mi, üçgenler rahatsız ediyor mu, havalimanı çizimiyle uyumlu mu?
+2. Kıyılar hâlâ keskin mi?
+3. Yaklaşıp uzaklaşırken ton veya biçim sıçraması var mı?
+4. `terrain_colors.ini` ile şunları denesin:
+   - `[warp] meters` 0 / 45 / 65 / 90;
+   - `[closeup] class_mix` 0 / 0.3 / 0.5;
+   - `[blend] max_pixels` 3 / 5 / 10.
+
+   Beğenilen değerler varsayılan yapılır.
+
+## 7. Belgeler ve sürüm
+
+- **`CLAUDE.md` Durum:** 0.16 girişi: "Yakın zoom zemin: blur tavanı ini'ye (`[blend] max_pixels`, 5); `TerrainNoise` ile kara–kara sınır bükme (`[warp] meters` 65, `wavelength` 250); `[closeup] class_mix` 0.30 (piksel boyuna bağlı, su/kar hariç). X-Plane'de denenmedi."
+- **`MIMARI.md`:** `src/data/` tablosuna `TerrainNoise.*`.
+- **`README.md`:** `terrain_colors.ini` anahtarları (`[blend] max_pixels`, `[warp]`, `[closeup]`).
+- **0.16 düzeltme günlüğü:** 0.15'teki gibi (bulgu, değişiklik, ölçüm, denge).
+- **Commit mesajı (İngilizce):**
+  `Close-zoom terrain: curved land class borders (domain warp), AA-level blur cap, closeup class mix`
