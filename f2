@@ -1,44 +1,60 @@
-Gorev: mevcut tutarsizliklari duzelt (yeni ozellik YOK). AGENTS.md kurallari gecerli: calisan depolarda add/commit/push yapma, degisiklikleri bana listele, ben inceleyip pushlarim. Her maddede once kontrol et, sonra duzelt, sonra ne yaptigini anlat.
+Gorev: onayli is kuyrugunun kalani (AGENTS 3. bolum 1-5) + dokuman tamamlamalari. AGENTS kurallari gecerli: calisan depolarda add/commit/push yok, degisen dosyalari bana listele, ben pushlarim. Her madde: once kontrol et, sonra duzelt, ne yaptigini anlat. Zemin hizi (7. bolum) bu gorevin KAPSAMI DISINDA, dokunma.
 
-1) Dokumanlar eski surume donmus (en onemli)
-   - prime_map_api/docs/PrimeMap_API.pdf ve .html su an 0.23 icerigini anlatiyor: MapLibrary, InitConfig, CreateMap, prime_map.ini; XMapManager, Texture yolu ve JSON yok.
-   - MIMARI.pdf ve .html 0.19 icerigini anlatiyor.
-   - Dogru 0.26 surumleri daha once uretilmisti: "Prime XMap API 0.26.0 - Kullanim Kilavuzu ve Referans" (26 sayfa) ve "Prime XMap - Mimari, surum 0.26" (24 sayfa). Aktarim reposunda 60f0b86 commit'inde duruyorlar.
-   - Yapilacak:
-     a) Bitbucket'taki ve yereldeki surumleri kontrol et: hangi dosyalar dogru, hangileri eski? Rapor et.
-     b) PrimeMap_API'yi 0.26 icerigiyle yeniden uret. build_api_doc.py yerelde duruyorsa onunla uret; Python calismiyorsa 0.26 HTML'ini kaynak al ve guncel koda gore elle duzelt. PDF: chrome --headless=new --disable-gpu --no-pdf-header-footer --print-to-pdf=...
-     c) Uretilen belgeyi kodla karsilastir: PrimeMap.h, src/api/XMap*.h, XMapTypes.h. Her fonksiyon adi, imza, dosya adi (prime_map.json, maps/<ad>/map_settings.json, terrain_colors.json) ve varsayilan klasor (%LOCALAPPDATA%\prime\prime-xmap, setCacheDirectory) guncel olmali. Belgede kodda olmayan bir ad kalmamali.
-     d) MIMARI'yi de 0.26'ya getir. AGENTS'taki 7. maddeyi (klasor semasi ve "kim neyi paylasir" matrisi) bu 0.26 surumunun ustune ekle.
-     e) HTML ve PDF ayni icerikte olsun; ilk satirdaki surum numarasi 0.26 olsun.
+1) LIF-08: shutdown sonrasi guvenli no-op
+   - Yonetici shutdown edildikten sonra (ya da yonetici yok edilmis ama host XMap isaretcisini tutuyorsa) XMap'in genel metotlari cagrilirsa cokme olmamali: islem yapmamali, tek seferlik Log uyarisi yazmali, false / bos / varsayilan donmeli.
+   - Butun genel metotlari kapsa (getter'lar dahil). Mekanizmayi tek yerde kur (ornek: ortak bir koruma yardimcisi), her metoda daginik if yazma.
+   - removeXMap / destroyXMapManager sonrasi sarkan isaretci ayri bir durum; belgede "isaretci gecersiz olur" diye net yaz, kod tarafinda neyin korunabildigini acikla.
+   - Test ekle (map_tests'te XPLM'siz yapilabilen kisim, gerekirse oz-teste bir adim).
+   - SRS LIF-08 ve NF-REL-01 durumunu guncelle.
 
-2) Silinmis betige yapilan atiflar
-   - docs/tools/build_api_doc.py gercek repolardan cikarildi, ama prime_map_api/README.md ("kaynagi docs/tools/build_api_doc.py") ve SRS.md NF-MNT-02 hala ona atif yapiyor.
-   - Atiflari repoda gercekten bulunan duruma gore duzelt; olmayan dosyaya atif kalmasin.
+2) H-01: TerrainBuiltUp rengi
+   - setColor(TerrainBuiltUp) true donuyor ama zemin dokusu modun sabit rengini kullaniyor.
+   - Rengi zemin goruntu uretimine (yerlesim karisimi) bagla. Degisince ilgili dokular yeniden uretilsin; palet/anahtar mantigini kullan.
+   - Mod degisince ve dosyadan yuklemede de gecerli olsun.
+   - Test ekle; SRS STY-06'yi guncelle, README "bilinen hata" satirini kaldir.
 
-3) CHANGELOG eksik
-   - docs/CHANGELOG.md 0.24'te bitiyor. 0.25, 0.26 ve 0.26.1 kayitlarini ekle; git gecmisinden ve kod farkindan cikar, uydurma.
-   - Ozellikle: her sinif kendi dosyasinda, XMapInstance -> XMap birlesmesi, XMap-* adlari, JSON-only ayarlar, WindowStyle::Texture, renderTexture/inject*, SRS, #pragma -> include guard, yorum inceltme.
+3) H-04: dalgalanan testler
+   - Arka plani bekleyen testlerdeki sabit 1 sn sinirini kaldir. Olay/kosul bazli bekleme (koşul + makul ust sinir, ornek 30 sn) ya da isciyi deterministik calistiran bir test kancasi kullan.
+   - map_tests'i arka arkaya 20 kez, CPU yukundeyken de calistir, sonucu raporla.
+   - SRS NF-REL-05'i guncelle.
 
-4) SRS taramaya takilan ifade
-   - SRS.md SRC-04: "Birden cok ucak (trafik, AI, cok oyunculu)". "AI" kelimesi Bitbucket taramasina takilir. Anlam degismeden yeniden yaz; ornek: "trafik / yapay trafik ucaklari ve cok oyunculu ucaklar" ifadesi de "yapay" icerdigi icin dikkat; "X-Plane trafik ucaklari ve cok oyunculu ucaklar" uygun.
-   - Ardindan bu taramayi butun depolarda tekrar calistir, sonucu raporla: AI kelimesi, yapay zeka araci izleri, GitHub adresi (3. taraf linkleri haric).
+4) Ayni klasore cozulen ikinci yonetici: uyari (surec ici)
+   - initialize'da surec ici statik kayitla tespit et (kilit dosyasi YOK). Ikisini ayir:
+     a) AYNI VERI KLASORU: gercek cakisma (prime_map.json ve ayni adli maps/<ad>/ ayarlari ezilir). Log'a tek satir WARNING: hangi klasor, cozum ("setDataDirectory ile ayri klasor verin ya da harita adlarini ayirin").
+     b) Sadece AYNI ONBELLEK KLASORU (veri klasorleri farkli): bilincli kurulum olabilir (ayarlar ayri, karolar ortak). Once guvenli olup olmadigini KODDAN dogrula: iki isci ayni karoyu ayni anda yazarsa ne olur, okumada anahtar dogrulamasi, yarim yazilmis dosya, CacheTrim yarismasi. Sonuca gore:
+        - guvenliyse yalnizca bilgi satiri (WARNING degil);
+        - degilse dosya yazimini guvenli hale getir (gecici dosyaya yaz + atomik yeniden adlandir) ve sonra bilgi satiri.
+   - Ayni yoneticideki harita adi cakismasina mevcut setName korumasi zaten bakiyor; iki yonetici arasinda ayni ad + ayni veri klasoru a) maddesine girer.
+   - Bulgulari raporla. LOCAL_API_REHBERI.md'deki celiskiyi duzelt: bir yerde "ayni onbellek klasorune iki yoneticinin yazmasi guvenli degil" diyor, tablosu ise bunu oneriyor; AGENTS 2. bolum "yarismalar kendini onarir" diyor. Tek ve dogrulanmis bir ifade kalsin, AGENTS'ta da.
 
-5) Kucuk kod kalintilari
-   - plugin-api-test/src/MultiXMapSelfTest.cpp: "prime_map.ini exists" ve "prime_map.ini eski haline" metinleri JSON'a gore duzeltilsin (prime_map.json).
-   - prime_map_api/src/Settings.cpp: kullanilmayan trim() fonksiyonu (INI'den kalma); kullanilmiyorsa sil. GCC'de -Wunused-function uyarisi veriyor.
-   - Butun depolarda ".ini" ve eski adlar icin tara: MapLibrary, InitConfig, OpenConfig, CreateMap, XMapInstance, MapInstance, prime_map.ini, map_settings.ini, terrain_colors.ini. Kodda, yorumlarda, README'lerde, ornek ve test eklentisinde kalanlari listele, guncelle. Gecmis kaydi olan yerler (CHANGELOG, GECIS_0.22_RAPOR) haric.
+5) SRS gereksinimi (onaylandi)
+   - Coklu yonetici / coklu surec: "farkli yoneticiler setCacheDirectory ile karo onbellegini paylasabilmeli, ayarlari izole kalmali" gereksinimi + kabul testi.
+   - MUL-04 notuna: "canli senkron (bir haritadaki degisikligin digerine islenmesi) host'un sorumlulugudur; dizin paylasimiyla olmaz".
+   - 4. maddedeki uyari davranisini da SRS'e isle.
 
-6) Dogrulama
-   - Dort agac /W4 temiz derlensin; map_tests 30.682 / 0 korunsun.
-   - Surum numaralari (XMapTypes.h, CMake, eklenti kVersion, oz-test) tutarli kalsin.
+6) Kullanim kilavuzunda klasor ve paylasim senaryolari bolumu (PrimeMap_API, build_api_doc.py ile)
+   Her biri icin: ne yapilir, kod ornegi, olusan klasor semasi, uyarilar.
+   a) Tek yonetici, n harita, ayarlar ayri, onbellek ortak (onerilen).
+   b) Iki host eklentisi: veri klasorleri ayri + setCacheDirectory ortak (ayarlar izole, karolar ortak); 4b'nin sonucuna gore guvenlik notu.
+   c) Tam izolasyon: her yoneticiye ayri setDataDirectory (onbellek kendiliginden <veri>/cache/).
+   d) Hicbir klasor verilmezse: hepsi %LOCALAPPDATA%\prime\prime-xmap ve ayni cache; riskleri ve yeni uyari.
+   e) Ayar kopyasi: map2.importSettings(map1.exportSettings()) + importTerrainSettings + importDrawings. exportSettings'in pencere ve gorunum (view) bolumlerini de tasidigini acikca yaz.
+   f) Canli senkron: kutuphanede yok; host ya her setX cagrisini iki haritaya yapar ya da getSettingsRevision / getDrawingsRevision ile izleyip aktarir. Sinirlari: pencere/gorunum de kopyalanir, cizimler toptan degisir, geri yansima host'ta engellenmeli.
+   - MIMARI 14b matrisi ve LOCAL_API_REHBERI 7.4 tablosu bu bolumle ayni seyi soylesin.
 
-7) AGENTS.md (sadece aktarim reposu)
-   - 3. bolumdeki 6. ve 7. maddeleri sonuca gore guncelle.
-   - Bu turda yapilanlari "Anlik durum"a yaz.
-   - Zemin yukleme hizi sorununu (ZEMIN_HIZ_RAPORU onerileri uygulanmadi: tek isci, gorsel disk onbellegi yok, rakim sikistirmasi karo uretiminin icinde) "acik konular"a ekle, ama simdi UYGULAMA.
+7) Kilavuzda eksik fonksiyon adlari
+   - Su genel fonksiyonlarin adi kilavuzda acikca gecmiyor: getMaxRenderFps, getTitle, isImageCacheEnabled, isXPlaneFont, panRight, panUp, panDown.
+   - Referans tablosunda her genel metot tam adiyla yer alsin.
+   - Header'lardaki butun genel metotlarin kilavuzda gectigini kontrol eden basit bir tarama calistir, sonucu raporla.
 
-Sonunda bana Turkce ozet ver:
-- degisen dosyalar listesi (depo depo);
-- her madde icin ne buldun, ne yaptin;
-- benim git add/commit yapmam gereken dosyalar;
-- tarama sonuclari.
+8) Dogrulama ve teslim
+   - Dort agac /W4 temiz; map_tests yeni testlerle gecsin (yeni kontrol sayisini yaz); surumu 0.26.2'ye cek (XMapTypes.h, CMake, eklenti, oz-test, CHANGELOG).
+   - PDF'leri HTML'den yeniden bas.
+   - Taramalar: AI / arac izi, GitHub, eski API adlari.
+   - Aktarim reposuna pushlamadan once dokuman surumlerini kontrol et (17.11'deki /MIR hatasi tekrarlanmasin).
+   - AGENTS'i guncelle.
+   - Bana Turkce ozet:
+     - depo depo degisen dosyalar;
+     - her madde icin bulgu ve yapilan;
+     - benim git add/commit yapmam gereken dosyalar;
+     - X-Plane'de denemem gerekenler (LIF-08, H-01, iki yonetici uyarisi).
