@@ -1,4 +1,4 @@
-Gorev: onayli is kuyrugunun kalani (AGENTS 3. bolum 1-5) + dokuman tamamlamalari. AGENTS kurallari gecerli: calisan depolarda add/commit/push yok, degisen dosyalari bana listele, ben pushlarim. Her madde: once kontrol et, sonra duzelt, ne yaptigini anlat. Zemin hizi (7. bolum) bu gorevin KAPSAMI DISINDA, dokunma.
+Gorev: onayli is kuyrugunun kalani (AGENTS 3. bolum 1-5) + dokuman tamamlamalari. AGENTS kurallari gecerli: calisan depolarda add/commit/push yok, degisen dosyalari bana listele, ben pushlarim.Sen sadece github pushunu at Her madde: once kontrol et, sonra duzelt, ne yaptigini anlat. Zemin hizi (7. bolum) bu gorevin KAPSAMI DISINDA, dokunma.
 
 1) LIF-08: shutdown sonrasi guvenli no-op
    - Yonetici shutdown edildikten sonra (ya da yonetici yok edilmis ama host XMap isaretcisini tutuyorsa) XMap'in genel metotlari cagrilirsa cokme olmamali: islem yapmamali, tek seferlik Log uyarisi yazmali, false / bos / varsayilan donmeli.
