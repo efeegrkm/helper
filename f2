@@ -1,60 +1,269 @@
-Gorev: onayli is kuyrugunun kalani (AGENTS 3. bolum 1-5) + dokuman tamamlamalari. AGENTS kurallari gecerli: calisan depolarda add/commit/push yok, degisen dosyalari bana listele, ben pushlarim.Sen sadece github pushunu at Her madde: once kontrol et, sonra duzelt, ne yaptigini anlat. Zemin hizi (7. bolum) bu gorevin KAPSAMI DISINDA, dokunma.
+# GÖREV: Prime XMap 0.26.2 → 1.0.0 (MVP yayını)
 
-1) LIF-08: shutdown sonrasi guvenli no-op
-   - Yonetici shutdown edildikten sonra (ya da yonetici yok edilmis ama host XMap isaretcisini tutuyorsa) XMap'in genel metotlari cagrilirsa cokme olmamali: islem yapmamali, tek seferlik Log uyarisi yazmali, false / bos / varsayilan donmeli.
-   - Butun genel metotlari kapsa (getter'lar dahil). Mekanizmayi tek yerde kur (ornek: ortak bir koruma yardimcisi), her metoda daginik if yazma.
-   - removeXMap / destroyXMapManager sonrasi sarkan isaretci ayri bir durum; belgede "isaretci gecersiz olur" diye net yaz, kod tarafinda neyin korunabildigini acikla.
-   - Test ekle (map_tests'te XPLM'siz yapilabilen kisim, gerekirse oz-teste bir adim).
-   - SRS LIF-08 ve NF-REL-01 durumunu guncelle.
+Önce `AGENTS.md`'yi baştan sona oku; oradaki bağlayıcı kurallar (git, salt okunur depolar,
+kod standardı, X-Plane kapalıyken kopyalama, belge kuralları) bu görev için de geçerli.
+0.26.2 işini kontrol ettim: LIF-08, H-01, H-04, iki yönetici uyarısı, atomik yazım,
+14b bölümü, eksik fonksiyon adları, SRS MUL-04/05 yapılmış; map_tests 30.690 / 0, tarama
+temiz. Elinize sağlık. Bu görev 1.0.0'ı çıkarmak için kalan HER ŞEYİ kapsıyor. Hedef: başka
+bir X-Plane eklentisine kolayca gömülen, belgeleriyle eksiksiz, sağlam bir MVP harita API'si.
 
-2) H-01: TerrainBuiltUp rengi
-   - setColor(TerrainBuiltUp) true donuyor ama zemin dokusu modun sabit rengini kullaniyor.
-   - Rengi zemin goruntu uretimine (yerlesim karisimi) bagla. Degisince ilgili dokular yeniden uretilsin; palet/anahtar mantigini kullan.
-   - Mod degisince ve dosyadan yuklemede de gecerli olsun.
-   - Test ekle; SRS STY-06'yi guncelle, README "bilinen hata" satirini kaldir.
+**Kapsam dışı (yapma):** zemin üretim hızı (ZEMIN_HIZ_RAPORU önerileri), X-Plane 12,
+harita döndürme, yeni stil/tema API'si, pimpl/ABI kararlılığı, canlı senkron API'si,
+LEGACY stillerin kaldırılması. Bunlar 1.0.0 sonrası.
 
-3) H-04: dalgalanan testler
-   - Arka plani bekleyen testlerdeki sabit 1 sn sinirini kaldir. Olay/kosul bazli bekleme (koşul + makul ust sinir, ornek 30 sn) ya da isciyi deterministik calistiran bir test kancasi kullan.
-   - map_tests'i arka arkaya 20 kez, CPU yukundeyken de calistir, sonucu raporla.
-   - SRS NF-REL-05'i guncelle.
+**Belge kuralları (BAĞLAYICI, bu görevdeki her belge değişikliği için):**
+- Depodaki belgeler yalnızca `PrimeMap_API` (html + pdf, `docs/tools/build_api_doc.py`
+  üretir), `MIMARI` (html + pdf) ve `SRS.md` (+ `CHANGELOG.md`). Yeni belge dosyası
+  (geliştirici rehberi, SSS dosyası vb.) EKLEME; aşağıdaki her şey bu üçünün içine girer.
+- Belgelerde, örneklerde, kod yorumlarında, commit mesajlarında ürün / ekip adı GEÇMEZ
+  (GNS, GNS 430, glass cockpit vb.). Senaryolar genel anlatılır: "uçak merkezli küçük
+  navigasyon ekranı", "gömülü harita paneli", "eğitmen istasyonu (IOS)" gibi. IOS genel
+  rol adıdır, kalabilir.
+- Aktarım deposundan (GitHub) hiçbir belgede, kodda, yorumda bahsedilmez (3. taraf
+  kütüphane linkleri hariç). AI / yapay zekâ aracı izi olmaz (mevcut kural).
 
-4) Ayni klasore cozulen ikinci yonetici: uyari (surec ici)
-   - initialize'da surec ici statik kayitla tespit et (kilit dosyasi YOK). Ikisini ayir:
-     a) AYNI VERI KLASORU: gercek cakisma (prime_map.json ve ayni adli maps/<ad>/ ayarlari ezilir). Log'a tek satir WARNING: hangi klasor, cozum ("setDataDirectory ile ayri klasor verin ya da harita adlarini ayirin").
-     b) Sadece AYNI ONBELLEK KLASORU (veri klasorleri farkli): bilincli kurulum olabilir (ayarlar ayri, karolar ortak). Once guvenli olup olmadigini KODDAN dogrula: iki isci ayni karoyu ayni anda yazarsa ne olur, okumada anahtar dogrulamasi, yarim yazilmis dosya, CacheTrim yarismasi. Sonuca gore:
-        - guvenliyse yalnizca bilgi satiri (WARNING degil);
-        - degilse dosya yazimini guvenli hale getir (gecici dosyaya yaz + atomik yeniden adlandir) ve sonra bilgi satiri.
-   - Ayni yoneticideki harita adi cakismasina mevcut setName korumasi zaten bakiyor; iki yonetici arasinda ayni ad + ayni veri klasoru a) maddesine girer.
-   - Bulgulari raporla. LOCAL_API_REHBERI.md'deki celiskiyi duzelt: bir yerde "ayni onbellek klasorune iki yoneticinin yazmasi guvenli degil" diyor, tablosu ise bunu oneriyor; AGENTS 2. bolum "yarismalar kendini onarir" diyor. Tek ve dogrulanmis bir ifade kalsin, AGENTS'ta da.
+Her adım sonunda: dört ağaç (`prime_map_api`, `prime_map_plugin`, `plugin-api-test`,
+`examples/texture_host`) /W4 uyarısız derlenir, `map_tests` 0 hata.
 
-5) SRS gereksinimi (onaylandi)
-   - Coklu yonetici / coklu surec: "farkli yoneticiler setCacheDirectory ile karo onbellegini paylasabilmeli, ayarlari izole kalmali" gereksinimi + kabul testi.
-   - MUL-04 notuna: "canli senkron (bir haritadaki degisikligin digerine islenmesi) host'un sorumlulugudur; dizin paylasimiyla olmaz".
-   - 4. maddedeki uyari davranisini da SRS'e isle.
+---
 
-6) Kullanim kilavuzunda klasor ve paylasim senaryolari bolumu (PrimeMap_API, build_api_doc.py ile)
-   Her biri icin: ne yapilir, kod ornegi, olusan klasor semasi, uyarilar.
-   a) Tek yonetici, n harita, ayarlar ayri, onbellek ortak (onerilen).
-   b) Iki host eklentisi: veri klasorleri ayri + setCacheDirectory ortak (ayarlar izole, karolar ortak); 4b'nin sonucuna gore guvenlik notu.
-   c) Tam izolasyon: her yoneticiye ayri setDataDirectory (onbellek kendiliginden <veri>/cache/).
-   d) Hicbir klasor verilmezse: hepsi %LOCALAPPDATA%\prime\prime-xmap ve ayni cache; riskleri ve yeni uyari.
-   e) Ayar kopyasi: map2.importSettings(map1.exportSettings()) + importTerrainSettings + importDrawings. exportSettings'in pencere ve gorunum (view) bolumlerini de tasidigini acikca yaz.
-   f) Canli senkron: kutuphanede yok; host ya her setX cagrisini iki haritaya yapar ya da getSettingsRevision / getDrawingsRevision ile izleyip aktarir. Sinirlari: pencere/gorunum de kopyalanir, cizimler toptan degisir, geri yansima host'ta engellenmeli.
-   - MIMARI 14b matrisi ve LOCAL_API_REHBERI 7.4 tablosu bu bolumle ayni seyi soylesin.
+## A. Kod işleri
 
-7) Kilavuzda eksik fonksiyon adlari
-   - Su genel fonksiyonlarin adi kilavuzda acikca gecmiyor: getMaxRenderFps, getTitle, isImageCacheEnabled, isXPlaneFont, panRight, panUp, panDown.
-   - Referans tablosunda her genel metot tam adiyla yer alsin.
-   - Header'lardaki butun genel metotlarin kilavuzda gectigini kontrol eden basit bir tarama calistir, sonucu raporla.
+### A1. Varsayılan harita modu Dark
+- `XMapConfig::mMode` varsayılanı `XMapMode::Dark`; `XMapWindow`'un başlangıç modu ve
+  teması da Dark (`mMapMode`, `mTheme`). Haritası olmayan her yerde (ör. `XMap.cpp`'deki
+  no-op dönüşü) varsayılan mod tutarlı olsun.
+- `examples/texture_host`: `tConfig.mMode` satırını kaldır (varsayılan Dark kullanılsın)
+  ya da açıkça Dark yaz; örnek yorumları buna göre.
+- `prime_map_plugin` ana haritası varsayılanla açılır (Dark); ikinci harita farklı görünsün
+  diye verilen Vfr kalabilir.
+- Dikkat: `LoadAndSave` ile var olan `map_settings.json`'daki mod dosyadan gelmeye devam
+  eder; değişiklik yalnızca ilk açılışı / dosyasız haritayı etkiler. Bunu belgeye yaz.
+- Testler: varsayılan modu Scenery varsayan testleri güncelle; "yeni harita Dark açılır,
+  Dark'ta Terrain açık ve LandWater" testi ekle.
 
-8) Dogrulama ve teslim
-   - Dort agac /W4 temiz; map_tests yeni testlerle gecsin (yeni kontrol sayisini yaz); surumu 0.26.2'ye cek (XMapTypes.h, CMake, eklenti, oz-test, CHANGELOG).
-   - PDF'leri HTML'den yeniden bas.
-   - Taramalar: AI / arac izi, GitHub, eski API adlari.
-   - Aktarim reposuna pushlamadan once dokuman surumlerini kontrol et (17.11'deki /MIR hatasi tekrarlanmasin).
-   - AGENTS'i guncelle.
-   - Bana Turkce ozet:
-     - depo depo degisen dosyalar;
-     - her madde icin bulgu ve yapilan;
-     - benim git add/commit yapmam gereken dosyalar;
-     - X-Plane'de denemem gerekenler (LIF-08, H-01, iki yonetici uyarisi).
+### A2. ZOOM-02: host katman zoom aralığını İKİ YÖNDE de belirler
+Bugün `setLayerZoomRange` yalnızca daraltıyor, çünkü katmanların `.cpp` dosyalarında gömülü
+eşikler var (`AirwayLayer kMinZoom 6.5`, `AirportSurfaceLayer kSurfaceMinZoom 11.0 /
+kBoundaryMinZoom 10.5 / kLineMinZoom 13.5`, `AirportObjectsLayer k*MinZoom`,
+`RoadLayer kMinZoom[]`, `NavaidLayer`, `RunwayLayer`, `AirportLayer`, `TerrainLayer min 5`
+vb.). İstenen:
+1. Her katmanın ve alt katmanın **görünme eşiği** (min / max zoom) koddan çıkıp tek bir
+   tabloya taşınır (`engine/LayerTable` yanında; katman başına `mDefaultMinZoom`,
+   `mDefaultMaxZoom`). Katman kodu eşiği bu tablodan / `Layer` üyesinden okur.
+2. Host `setLayerZoomRange(layer, min, max)` verirse bu **yerleşik eşiğin yerine geçer**
+   (daha uzağa da alınabilir). `clearLayerZoomRange` yerleşik değere döndürür.
+3. Ağır katmanlar için **ölçülmüş sert sınır** (`mHardMinZoom`): bunun altına inen istek
+   kırpılır, tek satır WARNING ("... clamped to ..."), `getLayerZoomRange` etkin (kırpılmış)
+   değeri döner. Sert sınırı ölçerek koy: preview aracıyla ya da test eklentisiyle en kötü
+   bölgede (Seattle / Hawaii, tüm katmanlar açık) çizim süresi; hedef tek harita kare çizimi
+   < 8 ms. Hangi katmanın hangi değerle sınırlandığını ve ölçümü CHANGELOG'a yaz.
+4. Katman içi **ayrıntı eşikleri** (etiket, ok, VOR gülü, tabela, park adı, küçük/büyük
+   havalimanı yoğunluğu) yerleşik kalır (ZOOM-03, 1.0.0 dışı) ama hepsi aynı tabloda
+   belgelenir ve görünme eşiğinden önce gelmez.
+5. Yeni: `void getDefaultLayerZoomRange(XMapLayer, double* pMin, double* pMax) const`
+   (yerleşik değer) ve gerekirse `getLayerHardMinZoom`. Grup verilince çocuklara uygulanır
+   (bugünkü gibi).
+6. Kalıcılık: `layer_zoom` bölümü yalnızca host'un verdiği (yerleşikten farklı) değerleri
+   yazar; eski dosyalar okunabilir kalır (eski "daralt" anlamındaki değerler aynı sonucu
+   verir).
+7. Testler: uzaklaştırma (hava yolları 5'ten itibaren çizilir), yakınlaştırma, sert sınır
+   kırpma + uyarı, grup, alt katman, kalıcılık, `clear` sonrası yerleşik değer.
+8. SRS: ZOOM-01 → K (T, S), ZOOM-02 → K; ZOOM-03 Y olarak kalır.
+
+### A3. Arka plan önbelleklemesi harita açılmadan başlasın
+Bugün `initialize()` flight loop'u kaydeder; nav / havalimanı indeksi / hava yolları /
+zemin indeksi ilk flight loop'ta, harita açık olmasa da başlar. Ama zemin KAROLARININ
+ön üretimi (`XMapData::updatePrefetch`) yalnızca `isInitialized()` haritaların uçağına
+bakıyor: harita açılmadan hiç karo üretilmiyor, kullanıcı haritayı ilk açtığında bekliyor.
+- Hiç açık harita yokken de, zemin indeksi hazır olunca uçağın (X-Plane dataref'leri)
+  çevresi ve hareket yönü için prefetch çalışsın; açık harita varsa bugünkü davranış.
+- Prefetch'in ürettiği karolar varsayılan (Dark) haritanın tipik açılış zoom'unda
+  (uçak takibi, zoom ~9–10) gereken seviyeleri kapsamalı; bunu ölç: X-Plane açıldıktan
+  2 dk sonra harita açılınca `getTerrainPendingImages()` kaç? (hedef: 0 ya da çok az).
+- `prefetch_tiles = 0` (ya da `setPrefetchTiles(0)`) bunu tamamen kapatır. İşçi zaten
+  BELOW_NORMAL; sim FPS'ine etkisini teşhis kipinde ölç ve CHANGELOG'a yaz.
+- Log: prefetch başlayınca tek satır ("terrain prefetch around aircraft: N tiles").
+- Belge: "Veri yükleme zaman çizelgesi" (bölüm C4).
+
+### A4. Atomik yazımda ortak geçici dosya adı
+`data/AtomicFile.h` her yazar için `<yol>.tmp` kullanıyor. İki yönetici / iki işçi aynı
+karoyu aynı anda yazarsa ikisi AYNI `.tmp` dosyasına yazar (MSVC `ofstream` paylaşımlı
+açar), karışık içerik yeniden adlandırılıp yayınlanabilir; "paylaşım güvenli" iddiası
+bu yüzden şu an tam doğru değil.
+- Geçici ad benzersiz olsun: `<yol>.<pid>.<thread-id>.<sayaç>.tmp`.
+- `rename` hedef açıkken başarısız olursa geçici dosyayı sil, false dön (sonra yeniden
+  üretilir); `CacheTrim` sahipsiz eski `*.tmp` dosyalarını (ör. 10 dk'dan eski) silsin.
+- Test: iki thread aynı yola farklı içerikle 1000'er kez yazar; okunan dosya her zaman
+  ikisinden birinin TAM içeriği.
+
+### A5. Eklentiler arası DLL sürüm uyumu
+Windows aynı adlı `prime_map.dll`'i süreçte bir kez yükler: iki farklı eklenti farklı
+sürümle gelirse ikincisi birincinin DLL'ini kullanır (belgede yazıyor). Sorunu teşhis
+edilebilir kıl:
+- `initialize()`'daki "Prime Map API x ready" satırına yüklenen DLL'in tam yolunu ekle
+  (`GetModuleHandleEx` + `GetModuleFileName`).
+- `XMapTypes.h`'ye satır içi (inline, host'un içine derlenen) yardımcı:
+  `inline bool isLibraryVersionMatching()` → başlıktaki `kVersionMajor/Minor/Patch` ile
+  DLL'in `versionString()`'ini karşılaştırır. Ayrıca `XMapManager::initialize` başlık
+  sürümünü bilemez; bu yüzden fabrika için inline sarmalayıcı düşün:
+  `createXMapManager()` başlıkta inline kalıp DLL'e başlık sürümünü geçirsin ve uyuşmazsa
+  tek satır WARNING ("host built with X, loaded DLL is Y at <yol>") yazılsın. Mevcut
+  çağrılar değişmeden derlenmeli.
+- Test: sürüm karşılaştırma mantığı (map_tests).
+
+### A6. Sürüm 1.0.0 ve küçük temizlikler
+- Sürüm her yerde 1.0.0: `XMapTypes.h` (`kVersion*`, yorum), `prime_map_api` ve
+  `prime_map_plugin` `CMakeLists.txt` `project(VERSION)`, `PluginMain.cpp kVersion`
+  (şu an "0.26", CMake 0.26.2 ile tutarsız: CMake'ten tanım olarak geçir, elle yazma),
+  `plugin-api-test`, `texture_host` (1.0 → 1.0.0 olabilir), belgelerdeki örnek Log
+  satırları (API belgesinde hâlâ `Prime Map API 0.26.0 ready` geçen 2 yer var).
+- 120 karakter sınırını aşan satırlar (karakter sayısıyla):
+  `plugin-api-test/src/MultiXMapSelfTest.cpp` 159, 164, 171, 213, 218, 288;
+  `prime_map_api/src/Drawings.cpp:196`; `prime_map_api/src/data/AptDatParser.cpp:65, 236`.
+  Tüm ağaçta tekrar tara (Türkçe karakterli satırlar bayt değil karakter sayılır).
+- Kod yorumları ASCII olmalı; bugün ASCII dışı karakter olan yerler: `api/XMap.h:6`
+  ("uyarısı"), `api/XMapManager.h:3` ve `api/XMapManagerFactory.h:1` ("bırakır / bırakan"),
+  `api/XMapManagerFactory.cpp:11`, `plugin-api-test/src/MultiXMapSelfTest.h:5` ("…").
+  Düzelttikten sonra tüm kaynak ağaçlarında tekrar tara.
+
+---
+
+## B. Testler
+
+- `map_tests`: yukarıdaki yeni testler + varsayılan mod değişikliği. 0 hata, art arda 5 kez.
+- `MultiXMapSelfTest` (selftest.flag): yeni adımlar: varsayılan mod Dark;
+  `setLayerZoomRange(AirwaysGroup, 5, 99)` sonrası `getLayerZoomRange` 5 döner;
+  sert sınır kırpması; `isLibraryVersionMatching()` true.
+- `map_preview`: Dark varsayılanla KSEA ve zoom 5'te hava yolları açık resim üret; göz
+  kontrolü için `docs/` dışına koy.
+
+---
+
+## C. Belgeler (yalnızca API, MIMARI, SRS, CHANGELOG)
+
+### C1. API belgesi (`build_api_doc.py` üzerinden; html + pdf yeniden üret)
+1. **Varsayılan mod Dark** her yerde (XMapConfig tablosu, örnekler, hızlı başlangıç).
+   Mevcut ayar dosyası olan haritada modun dosyadan geldiği notu.
+2. **Katman zoom tablosu**: her katman / alt katman için yerleşik görünme eşiği, sert
+   sınır, ayrıntı eşikleri (etiket, ok...). `setLayerZoomRange` artık iki yönde çalışır;
+   `getDefaultLayerZoomRange`; kırpma uyarısı.
+3. **Zoom ölçeğinin anlamı**: her +1 = 2 kat yakın; yaklaşık 5 ülke, 7–8 bölge,
+   10 şehir / terminal sahası, 13–14 havalimanı, 15+ apron; `getMetersPerBoxel`.
+4. **Tarif: siyah zeminde sadece havalimanları** (ek iş yok, belge):
+   ```cpp
+   tMap->setMode(prime::XMapMode::Dark);                       // 1.0.0'da zaten varsayilan
+   tMap->setIsLayerVisible(prime::XMapLayer::Terrain, false);  // DSF hic okunmaz
+   tMap->showOnlyLayers({prime::XMapLayer::AirportSymbols, prime::XMapLayer::Runways});
+   ```
+   Dark modun zemini LandWater'dır ve Terrain açıkken DSF okur; zemin istenmiyorsa
+   Terrain kapatılmalı (o zaman hiç DSF okunmaz, prefetch boşa çalışmaz: istenirse
+   `setPrefetchTiles(0)`).
+5. **Kullanım tarifleri bölümü** (ad verilmeden, her biri kısa kod + 1-2 cümle):
+   - uçak merkezli küçük navigasyon ekranı: UI kapalı, fare kapalı, `setFollowAircraft`,
+     `setRouteSource(Host)` + `setRoute(waypoints, activeIndex)`, host düğmelerinden
+     `zoomIn / zoomOut`;
+   - host'un kendi uçak verisi: `setAircraftSource(Host)` + her karede `setAircraft`;
+   - harita üstüne host sembolü: `geoToScreen` (Texture'da doku koordinatı, sol-alt);
+   - tıklanan nesne: `queryAtScreen` / `queryAt`;
+   - kullanıcı çizimini dışarı alma ve geri yükleme: `getShapes`, `exportDrawings`,
+     `importDrawings`;
+   - bölge ön önbellekleme: `precacheArea` + `getStatus().mPrecacheDone/Total`;
+   - zoom sınırlı, katmanları seçilmiş gömülü panel (`setZoomLimits`,
+     `showOnlyLayers`, `setLayerZoomRange`).
+6. **Sık sorulan sorular** bölümü (soru + kısa cevap): harita boş / gri geliyor; ayarlarım
+   her açılışta geri dönüyor / kodum yok sayılıyor (`initialize` sırası, `SaveOnly`);
+   iki haritam birbirini eziyor (ad, veri klasörü); katman yeterince uzaktan görünmüyor
+   (zoom tablosu, sert sınır); Dark'ta neden DSF okunuyor; uçağı / rotayı kendim vermek;
+   tıklanan yerde ne var; renkleri değiştirmek (14 katman + zemin ayarları); kaç yönetici
+   açmalıyım; log önekim neden karışıyor; iki eklenti farklı DLL sürümüyle gelirse
+   (A5 uyarısı, DLL yolu); X-Plane 12 (kapsam dışı, SDK XPLM301); başka thread'den
+   çağırmak (hayır, ana thread); hangi dosyalar elle düzenlenir (harita kapalıyken);
+   önbellek ne kadar yer kaplar, silinebilir mi; `renderTexture` her karede pahalı mı.
+7. **Bilinen sınırlar (1.0.0)** tek bölümde: X-Plane 11 (XP12 yok); renk verilebilen 14
+   katman, çizgi / sembol boyu yok; harita döndürme (track-up) yok; ZOOM-03 yok; zemin
+   ilk üretimi yavaş (önbellek ve prefetch ile hafifler); ABI 1.x içinde garanti değil,
+   host kütüphaneyle aynı sürüme karşı derlenir ve aynı süreçteki tüm host'lar aynı
+   `prime_map.dll`'i taşır; pop-out edilmiş host penceresine çizilmez; LEGACY stiller
+   ileride kalkar; canlı senkron host'un işi.
+8. **Çelişkiyi gider**: 4.4 "Birden çok host" paragrafındaki "aksi halde iki zemin işçisi
+   aynı önbellek dosyalarına yazar" cümlesi 14b'deki "paylaşım güvenlidir" ile çelişiyor.
+   A4 bittikten sonra tek doğru anlatım: veri klasörü her host için ayrı OLMALI (ayar ve
+   aynı adlı harita ezilmesi + WARNING); önbellek klasörü ortak verilebilir (benzersiz
+   geçici adla atomik yazım). Neden kısmını yaz: ad kontrolü yalnızca yönetici içidir;
+   klasör vermeyen her host (resmî eklenti dahil) `%LOCALAPPDATA%\prime\prime-xmap\`'i
+   kullanır, iki "main" birbirini ezer.
+9. Log öneki süreç geneli: aynı DLL'i paylaşan iki yönetici örneğiyle (son verilen kazanır).
+10. `shutdown` sonrası no-op davranışı (0.26.2'de eklendi) bölümünün yaşam döngüsü
+    anlatımıyla tutarlı olduğunu kontrol et.
+11. Sürüm 1.0.0; değişiklik notu kısmı 1.0.0'ı göstersin; eski API adları yalnızca geçiş
+    tablosunda kalsın.
+
+### C2. MIMARI
+- Varsayılan mod Dark; zoom eşik tablosunun yeri (`LayerTable`) ve "host aralığı yerleşik
+  eşiğin yerine geçer + sert sınır" akışı; prefetch'in harita açılmadan çalışması (flight
+  loop sırası); `AtomicFile` benzersiz geçici ad; DLL sürüm kontrolü. Sürüm 1.0.0.
+
+### C3. SRS
+- Belge sürümü 1.0.0. ZOOM-01/02 durumları (A2.8). Yeni gereksinimler: varsayılan mod Dark
+  (MODE-xx), harita açılmadan prefetch (TER-xx / NF-PRF), benzersiz geçici adla atomik
+  önbellek yazımı (NF-REL), DLL sürüm uyuşmazlığı uyarısı (NF-REL / NF-POR). İzlenebilirlik
+  tablosuna kod + test karşılıkları.
+- Kabul testleri tablosunu 1.0.0 için güncelle (D bölümündeki 1–11). Durum özeti tablosunu
+  yeniden say.
+- Durum satırı: X-Plane kabul testleri geçene kadar "Yayın adayı (1.0.0-rc)"; kullanıcı
+  testlerin geçtiğini söyleyince "Yayın 1.0.0" (D bölümü).
+
+### C4. Hem API hem MIMARI'ye: "Veri yükleme zaman çizelgesi"
+`initialize()` → ilk flight loop: havalimanı indeksi (önbellekten ~0,03 s, ilk kez 1–30 s),
+zemin indeksi, nav verisi (ana thread, karede 4 ms), sonra hava yolları; zemin indeksi
+hazır olunca uçak çevresi prefetch (harita açık olmasa da); harita açılınca ekrandaki
+havalimanı ayrıntıları ve eksik karolar. Neden `initialize` içinde değil de ilk flight
+loop'ta başlar: `XPluginEnable` sırasında sim / sahne / nav verisi henüz hazır olmayabilir
+ve X-Plane açılışı bloklanmaz. `isDataLoaded()` ve `getStatus()` ile izlenir.
+
+### C5. CHANGELOG
+1.0.0 girdisi: A1–A6 değişiklikleri, ölçümler (sert sınırlar, prefetch etkisi), belge
+değişiklikleri, kabul testi sonuçları (D'den sonra doldurulur).
+
+---
+
+## D. Kurulum ve X-Plane kabul testleri (kullanıcı çalıştırır)
+
+1. X-Plane KAPALIYKEN (`tasklist` ile kontrol) kur: `prime_map_plugin`, `plugin-api-test`
+   ve test için `texture_host` (texture_host yalnızca bu test kurulumunda; teslim paketine
+   girmez). Her biri kendi `64/` klasöründe aynı `prime_map.dll` 1.0.0 ile.
+2. Kullanıcıya şu test listesini ver (her biri: adımlar, beklenen sonuç, Log'da aranacak
+   satır) ve sonucu bekle. Denenmemiş hiçbir şeyi "çalışıyor" diye raporlama.
+   - 1–7: SRS'deki mevcut testler (5. testte artık ortak önbellek + ayrı veri klasörü:
+     tek bilgi satırı; aynı veri klasöründe tek WARNING).
+   - 8: **Önbelleksiz Dark açılış**: `cache/` klasörlerini sil, X-Plane'i Seattle'da aç,
+     2 dk bekle, haritayı aç: açılış süresi, bekleyen doku sayısı, FPS.
+   - 9: **ZOOM-02**: test eklentisinden hava yollarını 5'ten itibaren göster; zoom 5–6'da
+     görünür; sert sınırın altındaki istek Log'da kırpma uyarısı verir.
+   - 10: **Prefetch**: harita hiç açılmadan 2 dk uç; Log'da prefetch satırı; harita
+     açılınca zemin hemen gelir.
+   - 11: **Varsayılan mod**: ayar dosyası olmayan yeni harita Dark açılır; siyah zeminde
+     sadece havalimanları tarifi (C1.4) beklendiği gibi görünür.
+   - 12: **DLL sürümü**: Log'daki ready satırında DLL yolu ve 1.0.0; uyumsuzluk uyarısı yok.
+3. Sonuçlara göre: geçen testlerin gereksinimleri SRS'de U → K; SRS durumu "Yayın 1.0.0";
+   CHANGELOG'a sonuçlar; başarısız olan varsa düzelt, aynı testi tekrarlat.
+
+---
+
+## E. Son kontroller ve teslim
+
+- Taramalar (sonuçları AGENTS.md'ye yaz): AI / araç izi; GitHub adresi (3. taraf hariç);
+  ürün / ekip adı (`gns`, `glass`, `cockpit` – büyük/küçük harf duyarsız); aktarım deposu
+  izi; `#pragma`; 120 karakter; ASCII olmayan kod yorumu; eski API adları (yalnız geçiş
+  tablosu); belgelerde sürüm 1.0.0 dışında sürüm numarası geçen yerler (CHANGELOG ve geçiş
+  tablosu hariç).
+- `docs/` altında yeni belge dosyası eklenmediğini doğrula.
+- PDF'leri yeniden üret ve sayfa sayısı + kapak sürümünü kontrol et (geçmişte /MIR eski
+  PDF'leri geri getirmişti).
+- Çalışan depolar salt okunur kuralı aynı: kullanıcı inceleyip Bitbucket'a kendisi
+  pushlar. Aktarım reposuna push et; push'tan önce aktarım reposundaki belgelerin 1.0.0
+  olduğunu kontrol et.
+- `AGENTS.md`: 1.0.0 durumu, ölçümler, kabul testi sonuçları, kalan açık konular
+  (zemin hızı, ZOOM-03, renk API'si, döndürme, pimpl).
+- Bitince kullanıcıya kısa rapor: ne değişti, ölçümler, test sonuçları, kalan riskler.
