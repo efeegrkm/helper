@@ -4,4 +4,4 @@ Set-NetIPInterface -InterfaceAlias $nic -AddressFamily IPv4 -Dhcp Disabled
 Remove-NetIPAddress -InterfaceAlias $nic -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
 New-NetIPAddress -InterfaceAlias $nic -IPAddress $ip -PrefixLength 24
 Get-NetIPAddress -InterfaceAlias $nic -AddressFamily IPv4 | Format-Table IPAddress, PrefixLength
-powershell -ExecutionPolicy Bypass -File scripts\guvenlik-duvari.ps1 -Role Both
+powershell -ExecutionPolicy Bypass -File C:\workspace\projects\prime-audio\scripts\guvenlik-duvari.ps1 -Role Both
