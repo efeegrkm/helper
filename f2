@@ -1,1 +1,1572 @@
-oksijen maskelerini aldım getirdim ve bağladım şimdi durum şöyleymiş: Oksijen maskelerinde spk yok sadece mic varmış. Yani acil durumda kulaklığı çıkarmıyor sadece oksijen maskesi takıyormuşuz oksijen maskesinin mikrofonunu kulaklığın spk'ını kullanıyormuşuz. Şuanki mimaride taktığımda acil durumda kulaklık mikrofonu kullanılmaya devam ediyor aynı zamanda oksijen maskesindeki mikrofon da kullanılır oluyor bu durumda kullanıcı yüksek sesle konustuğunda ses 2 mikrofona da gidebilir diye düşünüyorum Flight Sounds DUAL'de 2 mikrofon bulununca bu 2li ses sorununu cihaz kendi zaten hallediyor mu bilmiyorum bi araştır eğer hallediyorsa gerek olmaz ama en doğrusu managerda bu mikrofonlar arasi geçiş yapabilmek aynı zamanda emergency bool input alıp buna göre otomatik mikrofonlar arası geçiş yapabilmek olur bunu yapmanın hiçbir yolu yok mu FSX DUAL Ses kartlarının üzerine takılı cihazları kapatıp açmamıza izin veren bir arayüz sağlama biçimi yok mu bunlar sadece cihaz üzeri problardan mı yönetilebiliyor. Aslında cihaz üzerinde CHANNEL 1 CHANNEL 2 yazmışlar spk mic çiftlerine yani demekki ikisi farklı kanallarda ve kendi içinde yönetebiliyor bizim bunları yönetmemizin hiçbir olası yolu yok mu bu konuyu bi araştır.
+﻿prime-audio: audio-manager "Not Responding" sorunu
+Sorunlar ve çözümleri
+24 Aralık 2026
+
+KISA ÖZET
+
+  1  Seviye göstergeleri sürekli baştan kuruluyor        ana neden, doğrulandı
+  2  Olay döngüsü bitmeyebiliyor                         donmaya çeviren neden
+  3  Değişmeyen satırlar da bildiriliyor                 gereksiz yük
+  4  Sürüklerken bütün matris yeniden kuruluyor          gereksiz yük
+  5  Stats ve üst çubuk sürekli yeniden kuruluyor        gereksiz yük
+  6  Açılan pencere ana pencerenin arkasında kalıyor     olası neden
+  7  Ağ kartı listesi kilit altında okunuyor             olası neden
+  8  Konsola log yazmak programı bekletebiliyor          olası neden
+  9  Client kapanışında thread hatası                    ayrı hata
+
+Olay zinciri: göstergeler her seviye değişiminde yeniden kurulur (1) -> bir
+olayı işlemek uzar -> olaylar biter bitmez yenisi gelir (2) -> arayüz thread'i
+döngüden çıkamaz -> Windows pencereye "Not Responding" yazar.
+
+ÖLÇÜM (Linux, Qt 6.8.3, konuşan 3 kullanıcı)
+
+  En uzun donma, program bilerek yavaşlatılmışken    14 sn  ->  0,2 sn
+  Arayüz thread'inin işlemci kullanımı, normal hız     %33  ->  %5-6
+  QML hatası, 40 saniyede                          264.900  ->  0
+
+Düzeltmeler Windows'ta (MSVC derlemesi, gerçek ses kartları) denenmedi.
+
+KOD NASIL OKUNUR
+
+  "-" ile başlayan satır silinir, "+" ile başlayan satır eklenir. İşaretsiz
+  satırlar yeri bulmak içindir, değişmez. "..." arada atlanan kod demektir.
+  Değişiklikler 0.12.0'a (546354f) göredir.
+
+HANGİ SIRAYLA
+
+  Donma için en önemlileri 1 ve 2'dir. 4 ve 5 birlikte uygulanmalıdır.
+  Diğerleri tek başına uygulanabilir.
+
+==============================================================================
+SORUN 1: Seviye göstergeleri sürekli baştan kuruluyor
+==============================================================================
+
+DURUM
+ANA NEDEN. Denemeyle doğrulandı.
+
+BELİRTİ
+Kullanıcılar konuşurken arayüz ağırlaşıyor, bir süre sonra pencere
+"Not Responding" oluyor. Testte kimse konuşmazken bu yük oluşmadı.
+
+NEDEN
+Kanal şeridindeki IN / OUT göstergeleri, seviyeyi içinde taşıyan bir
+Repeater modeline bağlıydı. Repeater, modeli değişince bütün öğelerini siler
+ve yeniden kurar. Seviye saniyede 20 kez değiştiği için her kullanıcının iki
+göstergesi (30'ar parça + zamanlayıcılar) saniyede 20 kez baştan yapılıyordu.
+Silinen parçalar "Cannot read property 'width' of null" hatası da üretiyordu:
+3 kullanıcıda saniyede yaklaşık 6.600 satır.
+
+ÇÖZÜM
+Göstergeler bir kez kurulan sabit öğeler oldu (MeterColumn). Seviye
+değişince yalnız "level" özelliği güncellenir. Parça genişliği de silinmekte
+olan parent yerine göstergenin kendisinden okunur.
+
+KOD DEĞİŞİKLİĞİ
+
+--- DOSYA: tools/audio-manager/qml/ChannelStrip.qml
+
+                 Layout.fillHeight: true
+                 spacing: 6
+     
+    -            Repeater {
+    -                model: [
+    -                    { caption: "IN", level: root.inputMuted || root.silent ? -120 : root.inputPeak, hint: "Level of this user's microphone." },
+    -                    { caption: "OUT", level: root.outputPeak, hint: "Level sent to this user's headphones." }
+    -                ]
+    -
+    -                ColumnLayout {
+    -                    id: meterColumn
+    -
+    -                    required property var modelData
+    -
+    -                    Layout.fillHeight: true
+    -                    spacing: 4
+    -
+    -                    SegmentMeter {
+    -                        Layout.fillHeight: true
+    -                        Layout.alignment: Qt.AlignHCenter
+    -                        implicitWidth: 8
+    -                        levelDb: meterColumn.modelData.level
+    -                    }
+    -
+    -                    SectionLabel {
+    -                        Layout.alignment: Qt.AlignHCenter
+    -                        text: meterColumn.modelData.caption
+    +            MeterColumn {
+    +                caption: "IN"
+    +                level: root.inputMuted || root.silent ? -120 : root.inputPeak
+    +                hint: "Level of this user's microphone."
+    +            }
+     
+    -                        Hint {
+    -                            text: meterColumn.modelData.hint
+    -                        }
+    -                    }
+    -                }
+    +            MeterColumn {
+    +                caption: "OUT"
+    +                level: root.outputPeak
+    +                hint: "Level sent to this user's headphones."
+                 }
+     
+                 ColumnLayout {
+
+   ...
+
+             visible: opacity > 0
+         }
+     
+    +    // Seviye saniyede 20 kez degisir: ogeler Repeater modeliyle degil bir kez kurulur.
+    +    component MeterColumn: ColumnLayout {
+    +        id: meterColumn
+    +
+    +        required property string caption
+    +        required property real level
+    +        required property string hint
+    +
+    +        Layout.fillHeight: true
+    +        spacing: 4
+    +
+    +        SegmentMeter {
+    +            Layout.fillHeight: true
+    +            Layout.alignment: Qt.AlignHCenter
+    +            implicitWidth: 8
+    +            levelDb: meterColumn.level
+    +        }
+    +
+    +        SectionLabel {
+    +            Layout.alignment: Qt.AlignHCenter
+    +            text: meterColumn.caption
+    +
+    +            Hint {
+    +                text: meterColumn.hint
+    +            }
+    +        }
+    +    }
+    +
+         component StripMenuItem: MenuItem {
+             id: menuItem
+     
+
+
+--- DOSYA: tools/audio-manager/qml/SegmentMeter.qml
+
+                     readonly property bool lit: root.levelDb >= segment.db - 0.01
+                     readonly property bool held: !segment.lit && root.holdDb >= segment.db - 0.01 && root.holdDb < segment.db + (-root.floorDb / root.segments)
+     
+    -                width: parent.width
+    +                width: root.width - 2
+                     height: (root.height - 2 - (root.segments - 1)) / root.segments
+                     color: segment.lit || segment.held ? root.segmentColor(segment.db) : Qt.darker(root.segmentColor(segment.db), 4.2)
+                     opacity: segment.held ? 0.85 : 1.0
+
+
+
+==============================================================================
+SORUN 2: Olay döngüsü bitmeyebiliyor
+==============================================================================
+
+DURUM
+YAVAŞLAMAYI DONMAYA ÇEVİREN NEDEN. Yavaşlatılmış programda 14 saniyelik donma ölçüldü.
+
+BELİRTİ
+Arayüz bir kez geride kalınca kendini toparlayamıyor, donma uzuyor.
+
+NEDEN
+ManagerController::poll() kuyruk boşalana kadar dönüyordu. Sunucu 50 ms'de
+bir seviye olayı ekler. Bir olayı işlemek 50 ms'yi geçerse kuyruk hiç
+boşalmaz, poll() geri dönmez ve pencere Windows mesajlarına cevap veremez.
+
+ÇÖZÜM
+Bir turda en fazla 256 olay işlenir. Birikmiş seviye olaylarından yalnız
+sonuncusu ekrana uygulanır; eskilerini göstermenin anlamı yoktur.
+
+KOD DEĞİŞİKLİĞİ
+
+--- DOSYA: tools/audio-manager/managercontroller.cpp
+
+     constexpr int kPollMs       = 50;
+     constexpr int kRefreshTicks = 10;    // 500 ms
+     constexpr int kMaxNotices   = 20;
+    +constexpr int kMaxEvents    = 256;   // tek poll() icinde
+     
+     UserId userId(int pUser)
+     {
+
+   ...
+
+     
+     void ManagerController::poll()
+     {
+    -    bool        tRefresh = false;
+    -    ServerEvent tEvent;
+    +    bool                    tRefresh = false;
+    +    ServerEvent             tEvent;
+    +    std::vector<UserLevels> tLevels;
+     
+    -    while (mServer->pollEvent(tEvent))
+    +    // Sinir ve tek seviye guncellemesi: arayuz yavaslasa da dongu biter, birikmis seviyeler atlanir.
+    +    for (int tCount = 0; tCount < kMaxEvents && mServer->pollEvent(tEvent); ++tCount)
+         {
+             switch (tEvent.mKind)
+             {
+             case ServerEventKind::eLevels:
+    -            mUsers.updateLevels(tEvent.mLevels);
+    +            tLevels = std::move(tEvent.mLevels);
+                 break;
+             case ServerEventKind::eNewDevice:
+                 addDeviceNotice(tEvent.mEndpoint, tEvent.mDevice, QString::fromStdString(tEvent.mText));
+
+   ...
+
+             }
+         }
+     
+    +    mUsers.updateLevels(tLevels);
+         mLogLines.append(mLog->take());
+     
+         if (tRefresh || --mRefreshCountdown <= 0)
+
+
+
+==============================================================================
+SORUN 3: Değişmeyen satırlar da "değişti" diye bildiriliyor
+==============================================================================
+
+DURUM
+GEREKSİZ YÜK. Kodda görüldü.
+
+BELİRTİ
+Hiçbir şey değişmese de arayüz sürekli iş yapıyor.
+
+NEDEN
+UserModel ve EndpointModel her yarım saniyede bütün satırlar ve bütün
+alanlar için dataChanged gönderiyordu. Computers panelindeki cihaz listeleri
+bu yüzden saniyede 2 kez yeniden kuruluyordu.
+
+ÇÖZÜM
+Yeni ve eski değer alan alan karşılaştırılır, yalnız değişen alanlar
+bildirilir. Bunun için data() içeriği value() fonksiyonuna taşındı
+(tRow -> pRow değişiklikleri yalnız bu taşımadan gelir).
+
+KOD DEĞİŞİKLİĞİ
+
+--- DOSYA: tools/audio-manager/usermodel.h
+
+             double     mPhoneLoss   = 0.0;
+         };
+     
+    +    QVariant value(const Row& pRow, int pRole) const;
+    +
+         std::vector<Row> mRows;
+     };
+     } // namespace prime::audio::manager
+
+
+--- DOSYA: tools/audio-manager/usermodel.cpp
+
+             return {};
+         }
+     
+    -    const Row&        tRow    = mRows[static_cast<std::size_t>(pIndex.row())];
+    -    const UserConfig& tConfig = tRow.mConfig;
+    -    const UserStatus& tStatus = tRow.mStatus;
+    +    return value(mRows[static_cast<std::size_t>(pIndex.row())], pRole);
+    +}
+    +
+    +QVariant UserModel::value(const Row& pRow, int pRole) const
+    +{
+    +    const UserConfig& tConfig = pRow.mConfig;
+    +    const UserStatus& tStatus = pRow.mStatus;
+     
+         switch (pRole)
+         {
+
+   ...
+
+         case eEndpointIdRole:
+             return tConfig.isBound() ? text(tConfig.mEndpoint.toString()) : QString();
+         case eEndpointNameRole:
+    -        return tRow.mEndpointName;
+    +        return pRow.mEndpointName;
+         case eCaptureIdRole:
+             return text(tConfig.mCapture.mId);
+         case eCaptureNameRole:
+
+   ...
+
+         case eOutputPeakRole:
+             return static_cast<double>(tStatus.mLevels.mOutput.mPeakDbfs);
+         case eMonitorRole:
+    -        return tRow.mMonitor;
+    +        return pRow.mMonitor;
+         case eHostNameRole:
+    -        return tRow.mHostName;
+    +        return pRow.mHostName;
+         case eCaptureLedRole:
+             return ledState(tStatus.mCaptureDevice, tStatus.mCaptureStream, tStatus.mCaptureDetail);
+         case ePlaybackLedRole:
+             return ledState(tStatus.mPlaybackDevice, tStatus.mPlaybackStream, tStatus.mPlaybackDetail);
+         case eComputerCutRole:
+    -        return tRow.mComputerCut;
+    +        return pRow.mComputerCut;
+         case eMicLossRole:
+    -        return tRow.mMicLoss;
+    +        return pRow.mMicLoss;
+         case ePhoneLossRole:
+    -        return tRow.mPhoneLoss;
+    +        return pRow.mPhoneLoss;
+         default:
+             return {};
+         }
+
+   ...
+
+     
+         if (tSameRows)
+         {
+    -        mRows = std::move(tRows);
+    +        std::swap(mRows, tRows);
+    +        const QList<int> tRoles = roleNames().keys();
+     
+    -        if (!mRows.empty())
+    +        for (std::size_t tIndex = 0; tIndex < mRows.size(); ++tIndex)
+             {
+    -            emit dataChanged(index(0), index(static_cast<int>(mRows.size()) - 1));
+    +            QList<int> tChanged;
+    +
+    +            for (int tRole : tRoles)
+    +            {
+    +                if (value(mRows[tIndex], tRole) != value(tRows[tIndex], tRole))
+    +                {
+    +                    tChanged.append(tRole);
+    +                }
+    +            }
+    +
+    +            if (!tChanged.isEmpty())
+    +            {
+    +                const QModelIndex tRow = index(static_cast<int>(tIndex));
+    +                emit dataChanged(tRow, tRow, tChanged);
+    +            }
+             }
+     
+             return;
+
+
+--- DOSYA: tools/audio-manager/endpointmodel.h
+
+             QVariantList   mPlaybacks;
+         };
+     
+    +    QVariant value(const Row& pRow, int pRole) const;
+    +
+         std::vector<Row> mRows;
+     };
+     } // namespace prime::audio::manager
+
+
+--- DOSYA: tools/audio-manager/endpointmodel.cpp
+
+             return {};
+         }
+     
+    -    const Row& tRow = mRows[static_cast<std::size_t>(pIndex.row())];
+    +    return value(mRows[static_cast<std::size_t>(pIndex.row())], pRole);
+    +}
+     
+    +QVariant EndpointModel::value(const Row& pRow, int pRole) const
+    +{
+         switch (pRole)
+         {
+         case eIdRole:
+    -        return QString::fromStdString(tRow.mInfo.mId.toString());
+    +        return QString::fromStdString(pRow.mInfo.mId.toString());
+         case eHostNameRole:
+    -        return QString::fromStdString(tRow.mInfo.mHostName);
+    +        return QString::fromStdString(pRow.mInfo.mHostName);
+         case eAppNameRole:
+    -        return QString::fromStdString(tRow.mInfo.mAppName);
+    +        return QString::fromStdString(pRow.mInfo.mAppName);
+         case eLabelRole:
+    -        return QString::fromStdString(tRow.mInfo.mHostName + " / " + tRow.mInfo.mAppName);
+    +        return QString::fromStdString(pRow.mInfo.mHostName + " / " + pRow.mInfo.mAppName);
+         case eAddressRole:
+    -        return QString::fromStdString(tRow.mInfo.mAddress);
+    +        return QString::fromStdString(pRow.mInfo.mAddress);
+         case eConnectedRole:
+    -        return tRow.mStatus.mConnected;
+    +        return pRow.mStatus.mConnected;
+         case eCutRole:
+    -        return tRow.mInfo.mCut;
+    +        return pRow.mInfo.mCut;
+         case eCapturesRole:
+    -        return tRow.mCaptures;
+    +        return pRow.mCaptures;
+         case ePlaybacksRole:
+    -        return tRow.mPlaybacks;
+    +        return pRow.mPlaybacks;
+         default:
+             return {};
+         }
+
+   ...
+
+     
+         if (tSameRows)
+         {
+    -        mRows = std::move(tRows);
+    +        std::swap(mRows, tRows);
+    +        const QList<int> tRoles = roleNames().keys();
+     
+    -        if (!mRows.empty())
+    +        for (std::size_t tIndex = 0; tIndex < mRows.size(); ++tIndex)
+             {
+    -            emit dataChanged(index(0), index(static_cast<int>(mRows.size()) - 1));
+    +            QList<int> tChanged;
+    +
+    +            for (int tRole : tRoles)
+    +            {
+    +                if (value(mRows[tIndex], tRole) != value(tRows[tIndex], tRole))
+    +                {
+    +                    tChanged.append(tRole);
+    +                }
+    +            }
+    +
+    +            if (!tChanged.isEmpty())
+    +            {
+    +                const QModelIndex tRow = index(static_cast<int>(tIndex));
+    +                emit dataChanged(tRow, tRow, tChanged);
+    +            }
+             }
+     
+             return;
+
+
+
+==============================================================================
+SORUN 4: Fader ya da seviye sürüklerken bütün matris yeniden kuruluyor
+==============================================================================
+
+DURUM
+GEREKSİZ YÜK. Kodda görüldü.
+
+BELİRTİ
+Fader, trim ya da matris seviyesi sürüklenirken arayüz takılıyor.
+
+NEDEN
+Her fare hareketi durumu değiştirir; matrix ve userNames her durum
+değişikliğinde "değişti" sayılıyordu. Hücreler bu listelerin kendisine bağlı
+olduğu için fare her oynadığında bütün hücreler silinip kuruluyordu.
+
+ÇÖZÜM
+Matris ve kullanıcı adları saklanır, yalnız gerçekten değişince bildirilir.
+Repeater'lar listenin kendisine değil kullanıcı sayısına bağlanır; hücre
+değerini satır / sütun numarasıyla okur.
+NOT: managercontroller'daki kalan parçalar Sorun 5'in altındadır; 4 ve 5
+birlikte uygulanmalıdır.
+
+KOD DEĞİŞİKLİĞİ
+
+--- DOSYA: tools/audio-manager/qml/RoutingPage.qml
+
+         property int selectedSource: -1
+         property int selectedTarget: -1
+     
+    -    readonly property int userCount: controller.userNames.length
+    +    readonly property var userNames: controller.userNames
+    +    readonly property var matrix: controller.matrix.map(pRow => pRow.map(pCell => pCell))
+    +    readonly property int userCount: userNames.length
+         readonly property int gridSpace: width - level.implicitWidth - 36
+         readonly property int headerWidth: gridSpace < 160 + userCount * 117 ? 116 : 160
+         readonly property int cellWidth: userCount > 0 ? Math.max(94, Math.min(116, Math.floor((gridSpace - headerWidth) / userCount) - 1)) : 116
+
+   ...
+
+         implicitHeight: tools.implicitHeight + Math.max(grid.implicitHeight, level.minimumHeight) + 12 + 24
+     
+         function nameOf(pUserId) {
+    -        const tNames = controller.userNames
+    +        const tNames = userNames
+             for (let i = 0; i < tNames.length; ++i)
+                 if (tNames[i].userId === pUserId)
+                     return tNames[i].name
+
+   ...
+
+         }
+     
+         function findRoute(pSource, pTarget) {
+    -        const tRows = controller.matrix
+    +        const tRows = matrix
+             for (let r = 0; r < tRows.length; ++r)
+                 for (let c = 0; c < tRows[r].length; ++c)
+                     if (tRows[r][c].source === pSource && tRows[r][c].target === pTarget)
+
+   ...
+
+             anchors.fill: parent
+             anchors.margins: 12
+             spacing: 12
+    -        visible: root.controller.userNames.length > 0
+    +        visible: root.userCount > 0
+     
+             RowLayout {
+                 id: tools
+
+   ...
+
+                             }
+     
+                             Repeater {
+    -                            model: root.controller.userNames
+    +                            model: root.userCount
+     
+                                 Rectangle {
+                                     id: columnHeader
+     
+    -                                required property var modelData
+    +                                required property int index
+    +                                readonly property var user: root.userNames[index] ?? ({ userId: 0, name: "" })
+     
+                                     width: root.cellWidth
+                                     height: root.headerHeight
+    -                                color: root.selectedSource === modelData.userId ? Theme.raised : Theme.panel
+    +                                color: root.selectedSource === user.userId ? Theme.raised : Theme.panel
+     
+                                     Text {
+                                         anchors.fill: parent
+                                         anchors.margins: 6
+    -                                    text: columnHeader.modelData.name
+    +                                    text: columnHeader.user.name
+                                         color: Theme.text
+                                         font.family: Theme.labelFamily
+                                         font.pixelSize: 13
+
+   ...
+
+                                     }
+     
+                                     Hint {
+    -                                    text: columnHeader.modelData.name + " as talker"
+    +                                    text: columnHeader.user.name + " as talker"
+                                     }
+                                 }
+                             }
+                         }
+     
+                         Repeater {
+    -                        model: root.controller.matrix
+    +                        model: root.userCount
+     
+                             Row {
+                                 id: matrixRow
+     
+    -                            required property var modelData
+                                 required property int index
+     
+    -                            readonly property string listener: root.controller.userNames[index] ? root.controller.userNames[index].name : ""
+    +                            readonly property var user: root.userNames[index] ?? ({ userId: 0, name: "" })
+    +                            readonly property string listener: user.name
+     
+                                 spacing: 1
+     
+                                 Rectangle {
+                                     width: root.headerWidth
+                                     height: root.cellHeight
+    -                                color: root.selectedTarget === (matrixRow.modelData.length > 0 ? matrixRow.modelData[0].target : -1) ? Theme.raised : Theme.panel
+    +                                color: root.selectedTarget === matrixRow.user.userId ? Theme.raised : Theme.panel
+     
+                                     Text {
+                                         anchors.fill: parent
+
+   ...
+
+                                 }
+     
+                                 Repeater {
+    -                                model: matrixRow.modelData
+    +                                model: root.userCount
+     
+                                     Crosspoint {
+                                         id: cell
+     
+    -                                    required property var modelData
+                                         required property int index
+     
+                                         width: root.cellWidth
+                                         height: root.cellHeight
+    -                                    route: modelData
+    -                                    description: root.describe(modelData)
+    -                                    selected: root.selectedSource === modelData.source && root.selectedTarget === modelData.target
+    -                                    onPicked: root.pick(cell.modelData)
+    +                                    route: root.matrix[matrixRow.index]?.[index] ?? null
+    +                                    description: route !== null ? root.describe(route) : ""
+    +                                    selected: route !== null && root.selectedSource === route.source && root.selectedTarget === route.target
+    +                                    onPicked: root.pick(cell.route)
+                                         onToggled: {
+    -                                        root.pick(cell.modelData)
+    -                                        root.controller.setRoute(cell.modelData.source, cell.modelData.target, !cell.modelData.enabled, cell.modelData.gain)
+    +                                        root.pick(cell.route)
+    +                                        root.controller.setRoute(cell.route.source, cell.route.target, !cell.route.enabled, cell.route.gain)
+                                         }
+                                         onReset: {
+    -                                        root.pick(cell.modelData)
+    -                                        root.controller.setRoute(cell.modelData.source, cell.modelData.target, true, 1.0)
+    +                                        root.pick(cell.route)
+    +                                        root.controller.setRoute(cell.route.source, cell.route.target, true, 1.0)
+                                         }
+    -                                    onStepped: function (pDb) { root.stepGain(cell.modelData, pDb) }
+    +                                    onStepped: function (pDb) { root.stepGain(cell.route, pDb) }
+                                         onEditRequested: {
+    -                                        root.pick(cell.modelData)
+    -                                        editor.openAt(cell.modelData, matrixRow.index, cell.index)
+    +                                        root.pick(cell.route)
+    +                                        editor.openAt(cell.route, matrixRow.index, cell.index)
+                                         }
+                                     }
+                                 }
+
+   ...
+
+                         }
+                     }
+     
+    -                // Hucrelerden ayri durur: durum degisince hucreler yeniden kurulur, yarim giris kaybolmaz.
+    +                // Butun hucreler icin tek giris kutusu.
+                     DbEditor {
+                         id: editor
+     
+
+   ...
+
+     
+         Text {
+             anchors.centerIn: parent
+    -        visible: root.controller.userNames.length === 0
+    +        visible: root.userCount === 0
+             text: "Add users first: Server menu, Add user."
+             color: Theme.textFaint
+             font.family: Theme.bodyFamily
+
+
+--- DOSYA: tools/audio-manager/managercontroller.cpp
+
+     }
+     
+     QVariantList ManagerController::matrix() const
+    +{
+    +    return mMatrix;
+    +}
+    +
+    +QVariantList ManagerController::makeMatrix() const
+     {
+         // Satir dinleyen, sutun konusan.
+         QVariantList tRows;
+
+   ...
+
+     }
+     
+     QVariantList ManagerController::userNames() const
+    +{
+    +    return mUserNames;
+    +}
+    +
+    +QVariantList ManagerController::makeUserNames() const
+     {
+         QVariantList tNames;
+     
+
+
+
+==============================================================================
+SORUN 5: Stats tabloları ve üst çubuk saniyede 2 kez yeniden kuruluyor
+==============================================================================
+
+DURUM
+GEREKSİZ YÜK. Kodda görüldü.
+
+BELİRTİ
+Stats paneli kapalıyken bile işlemci kullanılıyor.
+
+NEDEN
+Ölçümler ve üst çubuk özeti tek bir statusChanged sinyaline bağlıydı ve bu
+sinyal her yarım saniyede koşulsuz gönderiliyordu. Tablo hücreleri de liste
+modeline bağlı olduğundan her seferinde yeniden kuruluyordu.
+
+ÇÖZÜM
+Sinyaller ayrıldı: statusChanged yalnız özet değişince, codecChanged yalnız
+codec değişince, statsChanged yalnız Stats paneli açıkken gönderilir.
+Tablolar satır sayısına bağlanır, hücreler yerinde güncellenir.
+
+KOD DEĞİŞİKLİĞİ
+
+--- DOSYA: tools/audio-manager/qml/StatsPage.qml
+
+             spacing: 8
+     
+             Repeater {
+    -            model: tableRow.cells
+    +            model: tableRow.columns.length
+     
+                 Text {
+                     id: cell
+     
+    -                required property var modelData
+                     required property int index
+    +                readonly property var content: tableRow.cells[index] ?? ({ t: "" })
+     
+                     width: tableRow.columns[index].width
+    -                text: cell.modelData.t
+    -                color: tableRow.header ? Theme.textFaint : (cell.modelData.w ? Theme.accent : (cell.modelData.d ? Theme.textDim : Theme.text))
+    +                text: cell.content.t
+    +                color: tableRow.header ? Theme.textFaint : (cell.content.w ? Theme.accent : (cell.content.d ? Theme.textDim : Theme.text))
+                     font.family: Theme.labelFamily
+                     font.pixelSize: tableRow.header ? Theme.smallSize : 13
+                     font.features: { "tnum": 1 }
+
+   ...
+
+                     spacing: 28
+     
+                     Repeater {
+    -                    model: root.controller.running ? root.serverItems : []
+    +                    model: root.controller.running ? root.serverItems.length : 0
+     
+                         Item {
+                             id: item
+     
+    -                        required property var modelData
+    +                        required property int index
+    +                        readonly property var entry: root.serverItems[index]
+     
+                             implicitWidth: readout.implicitWidth
+                             implicitHeight: readout.implicitHeight
+
+   ...
+
+                             Readout {
+                                 id: readout
+     
+    -                            caption: item.modelData.caption
+    -                            value: item.modelData.value
+    -                            valueColor: item.modelData.warn ? Theme.accent : Theme.text
+    +                            caption: item.entry.caption
+    +                            value: item.entry.value
+    +                            valueColor: item.entry.warn ? Theme.accent : Theme.text
+                             }
+     
+                             Hint {
+    -                            text: item.modelData.hint
+    +                            text: item.entry.hint
+                             }
+                         }
+                     }
+
+   ...
+
+                         }
+     
+                         Repeater {
+    -                        model: root.stats.links
+    +                        model: root.stats.links.length
+     
+                             TableRow {
+    -                            required property var modelData
+    +                            required property int index
+    +                            readonly property var link: root.stats.links[index]
+     
+                                 columns: root.linkColumns
+    -                            cells: root.linkCells(modelData)
+    +                            cells: link ? root.linkCells(link) : []
+                             }
+                         }
+                     }
+
+   ...
+
+                         }
+     
+                         Repeater {
+    -                        model: root.stats.computers
+    +                        model: root.stats.computers.length
+     
+                             TableRow {
+    -                            required property var modelData
+    +                            required property int index
+    +                            readonly property var computer: root.stats.computers[index]
+     
+                                 columns: root.computerColumns
+    -                            cells: [{ t: modelData.name }, { t: modelData.address, d: true }, { t: modelData.codec }, { t: modelData.rtt + " ms", w: modelData.rtt >= 30 }]
+    +                            cells: computer ? [{ t: computer.name }, { t: computer.address, d: true }, { t: computer.codec }, { t: computer.rtt + " ms", w: computer.rtt >= 30 }] : []
+                             }
+                         }
+                     }
+
+
+--- DOSYA: tools/audio-manager/qml/StatusStrip.qml
+
+             spacing: 18
+     
+             Repeater {
+    -            model: root.items
+    +            model: root.items.length
+     
+                 Item {
+                     id: item
+     
+    -                required property var modelData
+    +                required property int index
+    +                readonly property var entry: root.items[index] ?? ({ caption: "", value: "", warn: false, hint: "" })
+     
+                     implicitWidth: pair.implicitWidth
+                     implicitHeight: pair.implicitHeight
+     
+                     Hint {
+    -                    text: item.modelData.hint
+    +                    text: item.entry.hint
+                     }
+     
+                     Row {
+
+   ...
+
+     
+                         Text {
+                             anchors.baseline: value.baseline
+    -                        text: item.modelData.caption.toUpperCase()
+    +                        text: item.entry.caption.toUpperCase()
+                             color: Theme.textFaint
+                             font.family: Theme.labelFamily
+                             font.pixelSize: Theme.smallSize
+
+   ...
+
+                         Text {
+                             id: value
+     
+    -                        text: item.modelData.value
+    -                        color: item.modelData.warn ? Theme.accent : Theme.text
+    +                        text: item.entry.value
+    +                        color: item.entry.warn ? Theme.accent : Theme.text
+                             font.family: Theme.labelFamily
+                             font.pixelSize: 14
+                             font.features: { "tnum": 1 }
+
+
+--- DOSYA: tools/audio-manager/managercontroller.h
+
+         Q_PROPERTY(QVariantMap status READ status NOTIFY statusChanged)
+         Q_PROPERTY(QString startError READ startError NOTIFY runningChanged)
+         Q_PROPERTY(int revision READ revision NOTIFY stateChanged)
+    -    Q_PROPERTY(QVariantList matrix READ matrix NOTIFY stateChanged)
+    -    Q_PROPERTY(QVariantList userNames READ userNames NOTIFY stateChanged)
+    -    Q_PROPERTY(QVariantMap stats READ stats NOTIFY statusChanged)
+    +    Q_PROPERTY(QVariantList matrix READ matrix NOTIFY matrixChanged)
+    +    Q_PROPERTY(QVariantList userNames READ userNames NOTIFY userNamesChanged)
+    +    Q_PROPERTY(QVariantMap stats READ stats NOTIFY statsChanged)
+         Q_PROPERTY(LogModel* log READ log CONSTANT)
+         Q_PROPERTY(QVariantList notices READ notices NOTIFY noticesChanged)
+         Q_PROPERTY(UserModel* users READ users CONSTANT)
+
+   ...
+
+         CodecChoice codec() const;
+         bool        setCodec(const CodecChoice& pCodec);
+     
+    +    // Kapali Stats paneli icin olcumler QML'e aktarilmaz.
+    +    void setStatsWatched(bool pWatched);
+    +
+     signals:
+         void runningChanged();
+         void statusChanged();
+    +    void statsChanged();
+    +    void codecChanged();
+         void stateChanged();
+    +    void matrixChanged();
+    +    void userNamesChanged();
+         void noticesChanged();
+     
+     private:
+         void poll();
+         void refresh();
+         void recordStats();
+    +    QVariantMap  makeStatus() const;
+    +    QVariantList makeMatrix() const;
+    +    QVariantList makeUserNames() const;
+         void addNotice(const QString& pText);
+         void addDeviceNotice(const EndpointId& pEndpoint, const DeviceInfo& pDevice, const QString& pHost);
+         void pruneDeviceNotices();
+
+   ...
+
+         EndpointModel               mEndpoints;
+         SessionState                mState;
+         ServerStatus                mStatus;
+    +    QVariantMap                 mStatusMap;
+    +    QVariantList                mMatrix;
+    +    QVariantList                mUserNames;
+    +    bool                        mStatsWatched = false;
+         QString                     mStartError;
+         LogModel                    mLogLines;
+         StatsHistory                mHistory;
+
+
+--- DOSYA: tools/audio-manager/managercontroller.cpp
+
+         , mServer(std::make_unique<ServerCore>(std::move(pSettings), std::move(pServices)))
+         , mLog(std::move(pLog))
+     {
+    +    mStatusMap = makeStatus();
+         mTimer.setInterval(kPollMs);
+         connect(&mTimer, &QTimer::timeout, this, &ManagerController::poll);
+         mTimer.start();
+
+   ...
+
+     }
+     
+     QVariantMap ManagerController::status() const
+    +{
+    +    return mStatusMap;
+    +}
+    +
+    +QVariantMap ManagerController::makeStatus() const
+     {
+         int tConnected = 0;
+     
+
+   ...
+
+     {
+         const bool tDone = mServer->setCodec(pCodec);
+         refresh();
+    +    // Reddedilen secimde menudeki isaret de geri alinir.
+    +    emit codecChanged();
+         return tDone;
+     }
+     
+    +void ManagerController::setStatsWatched(bool pWatched)
+    +{
+    +    if (pWatched != mStatsWatched)
+    +    {
+    +        mStatsWatched = pWatched;
+    +        emit statsChanged();
+    +    }
+    +}
+    +
+     bool ManagerController::disconnectEndpoint(const QString& pEndpoint)
+     {
+         const std::optional<EndpointId> tEndpoint = endpointId(pEndpoint);
+
+   ...
+
+     {
+         mRefreshCountdown = kRefreshTicks;
+     
+    -    SessionState tState = mServer->snapshot();
+    -    mStatus             = mServer->readStatus();
+    +    SessionState      tState = mServer->snapshot();
+    +    const CodecChoice tCodec = mStatus.mCodec;
+    +    mStatus                  = mServer->readStatus();
+     
+         recordStats();
+         mUsers.update(tState, mStatus, mHistory);
+
+   ...
+
+         {
+             ++mRevision;
+             emit stateChanged();
+    +
+    +        // Adlar once: matris satirlari onlarla eslesir.
+    +        if (QVariantList tNames = makeUserNames(); tNames != mUserNames)
+    +        {
+    +            mUserNames = std::move(tNames);
+    +            mMatrix    = makeMatrix();
+    +            emit userNamesChanged();
+    +            emit matrixChanged();
+    +        }
+    +        else if (QVariantList tMatrix = makeMatrix(); tMatrix != mMatrix)
+    +        {
+    +            mMatrix = std::move(tMatrix);
+    +            emit matrixChanged();
+    +        }
+         }
+     
+         pruneDeviceNotices();
+    -    emit statusChanged();
+    +
+    +    if (QVariantMap tStatus = makeStatus(); tStatus != mStatusMap)
+    +    {
+    +        mStatusMap = std::move(tStatus);
+    +        emit statusChanged();
+    +    }
+    +
+    +    if (tCodec != mStatus.mCodec)
+    +    {
+    +        emit codecChanged();
+    +    }
+    +
+    +    if (mStatsWatched)
+    +    {
+    +        emit statsChanged();
+    +    }
+     }
+     
+     void ManagerController::recordStats()
+
+
+--- DOSYA: tools/audio-manager/managerwindow.cpp
+
+         restoreLayout();
+     
+         connect(&mController, &ManagerController::runningChanged, this, &ManagerWindow::updateServerActions);
+    -    connect(&mController, &ManagerController::statusChanged, this, &ManagerWindow::updateCodecActions);
+    +    connect(&mController, &ManagerController::codecChanged, this, &ManagerWindow::updateCodecActions);
+         connect(mWorkspace, &Workspace::panelsChanged, this, &ManagerWindow::updatePanelActions);
+         updateServerActions();
+         updateCodecActions();
+
+   ...
+
+         {
+             tAction->setChecked(mWorkspace->isPanelVisible(tName));
+         }
+    +
+    +    mController.setStatsWatched(mWorkspace->isPanelVisible(QString::fromLatin1(kStatsPanel)));
+     }
+     } // namespace prime::audio::manager
+
+
+
+==============================================================================
+SORUN 6: Açılan pencere ana pencerenin arkasında kalabiliyor
+==============================================================================
+
+DURUM
+OLASI NEDEN. Kodda görüldü, Windows'ta denenmedi.
+
+BELİRTİ
+Devices, Add user, Assign ya da Remove penceresi açıkken ana pencere
+tıklamalara cevap vermiyor. Program donmuş gibi görünür ama donmamıştır.
+
+NEDEN
+Bu pencereler modaldir: açıkken ana pencereyi kilitler. QQuickWidget içinde
+açıldıkları için sahipleri görünmeyen bir iç pencereydi. Arkada kalırsa
+kullanıcı onu göremez, ana pencere de kilitli kalır.
+
+ÇÖZÜM
+Yeni DialogOwner sınıfı etkin program penceresini sahip yapar; pencere hep
+onun önünde ve ortasında açılır.
+
+KOD DEĞİŞİKLİĞİ
+
+--- DOSYA: tools/audio-manager/dialogowner.h
+
+    +#ifndef PRIME_XPLUGIN_TOOLS_AUDIOMANAGER_DIALOGOWNER_H
+    +#define PRIME_XPLUGIN_TOOLS_AUDIOMANAGER_DIALOGOWNER_H
+    +
+    +#include <QObject>
+    +#include <QQuickWindow>
+    +#include <QRect>
+    +#include <QtQml/qqmlregistration.h>
+    +
+    +namespace prime::audio::manager
+    +{
+    +
+    +// QQuickWidget'taki QML Window'un ustu gorunmez bir penceredir: sahip atanmazsa modal pencere programin
+    +// arkasinda kalabilir.
+    +class DialogOwner final : public QObject
+    +{
+    +    Q_OBJECT
+    +    QML_ELEMENT
+    +    QML_SINGLETON
+    +
+    +public:
+    +    explicit DialogOwner(QObject* pParent = nullptr);
+    +
+    +    // Etkin program penceresini sahip yapar ve ekrandaki yerini doner.
+    +    Q_INVOKABLE QRect attach(QQuickWindow* pDialog);
+    +};
+    +} // namespace prime::audio::manager
+    +
+    +#endif
+
+
+--- DOSYA: tools/audio-manager/dialogowner.cpp
+
+    +#include <QApplication>
+    +#include <QMainWindow>
+    +#include <QWidget>
+    +
+    +#include "dialogowner.h"
+    +
+    +namespace prime::audio::manager
+    +{
+    +
+    +DialogOwner::DialogOwner(QObject* pParent)
+    +    : QObject(pParent)
+    +{
+    +}
+    +
+    +QRect DialogOwner::attach(QQuickWindow* pDialog)
+    +{
+    +    const QWidget* tOwner = QApplication::activeWindow();
+    +
+    +    if (tOwner == nullptr)
+    +    {
+    +        for (const QWidget* tWidget : QApplication::topLevelWidgets())
+    +        {
+    +            if (qobject_cast<const QMainWindow*>(tWidget) != nullptr)
+    +            {
+    +                tOwner = tWidget;
+    +            }
+    +        }
+    +    }
+    +
+    +    if (pDialog == nullptr || tOwner == nullptr || tOwner->windowHandle() == nullptr)
+    +    {
+    +        return QRect();
+    +    }
+    +
+    +    pDialog->setTransientParent(tOwner->windowHandle());
+    +    return tOwner->frameGeometry();
+    +}
+    +} // namespace prime::audio::manager
+
+
+--- DOSYA: tools/audio-manager/CMakeLists.txt
+
+         statshistory.cpp
+         logmodel.h
+         logmodel.cpp
+    +    dialogowner.h
+    +    dialogowner.cpp
+         hintpresenter.h
+         hintpresenter.cpp
+         panelstyle.h
+
+
+--- DOSYA: tools/audio-manager/qml/PanelDialog.qml
+
+     
+         function open() {
+             aboutToShow()
+    -        x = Screen.virtualX + (Screen.width - width) / 2
+    -        y = Screen.virtualY + (Screen.height - height) / 2
+    -        show()
+    -        requestActivate()
+    -    }
+    -
+    -    function openCentered(pFrame) {
+    -        aboutToShow()
+    -        x = pFrame.x + (pFrame.width - width) / 2
+    -        y = pFrame.y + (pFrame.height - height) / 2
+    +        const tOwner = DialogOwner.attach(root)
+    +        x = tOwner.x + (tOwner.width - width) / 2
+    +        y = tOwner.y + (tOwner.height - height) / 2
+             show()
+    +        raise()
+             requestActivate()
+         }
+     
+
+
+--- DOSYA: tools/audio-manager/managerwindow.cpp
+
+     #include <QQmlEngine>
+     #include <QQuickItem>
+     #include <QQuickWidget>
+    -#include <QQuickWindow>
+     #include <QSettings>
+     #include <QVBoxLayout>
+     #include <cmath>
+
+   ...
+
+     
+     void ManagerWindow::openAddUser()
+     {
+    -    auto* tDialog = qobject_cast<QQuickWindow*>(mAddUserDialog);
+    -
+    -    if (tDialog != nullptr && windowHandle() != nullptr)
+    +    if (mAddUserDialog != nullptr)
+         {
+    -        tDialog->setTransientParent(windowHandle());
+    -        QMetaObject::invokeMethod(tDialog, "openCentered", Q_ARG(QVariant, QVariant(frameGeometry())));
+    +        QMetaObject::invokeMethod(mAddUserDialog, "open");
+         }
+     }
+     
+
+
+
+==============================================================================
+SORUN 7: Ağ kartı listesi sunucu kilidi tutulurken okunuyor
+==============================================================================
+
+DURUM
+OLASI NEDEN. Kodda görüldü, donma yarattığı ölçülmedi.
+
+BELİRTİ
+Arayüz ara sıra kısa süre takılabilir; ağ ayarı değişirken ya da çok sayıda
+sanal ağ kartı varken daha belirgin olur.
+
+NEDEN
+Sunucu saniyede bir duyuru yaparken Windows'tan ağ kartlarını soruyordu
+(GetAdaptersAddresses) ve bu sırada mMutex kilitliydi. Arayüz de aynı kilidi
+beklediği için sorgu uzarsa pencere de bekler.
+
+ÇÖZÜM
+Liste kilit alınmadan önce ve 5 saniyede bir okunur. Yeni takılan bir ağ
+kartına duyuru en fazla 5 saniye gecikmeyle başlar.
+
+KOD DEĞİŞİKLİĞİ
+
+--- DOSYA: shared/audio/server/serverimpl.h
+
+         const Connection* connectionForEndpointLocked(const EndpointId& pEndpoint) const;
+         std::uint32_t     newSessionLocked();
+         UserStatus        userStatusLocked(const UserConfig& pUser) const;
+    -    void              announceLocked();
+    +    void              announceLocked(const std::vector<std::uint32_t>& pBroadcasts);
+     
+         void onHeartbeatTimer();
+         void onMaintenanceTimer();
+
+
+--- DOSYA: shared/audio/server/serverimpl.cpp
+
+     constexpr std::int64_t kHelloTimeoutMs    = 5000;
+     constexpr std::int64_t kMaintenanceMs     = 100;
+     constexpr std::int64_t kLateReportMs      = 10000;
+    +constexpr std::int64_t kBroadcastRefreshMs = 5000;
+     constexpr std::size_t  kPendingPerEndpoint = 4;   // hello bekleyenler dahil, endpoint basina
+     
+     bool sameDevice(const DeviceInfo& pLeft, const DeviceInfo& pRight)
+
+   ...
+
+         mControlPort = mNetwork->listenerPort(mListener);
+         mAudioPort   = mNetwork->datagramPort(mAudioSocket);
+     
+    +    std::vector<std::uint32_t> tBroadcasts = mSettings.mAnnounce ? mNetwork->broadcastAddresses() : std::vector<std::uint32_t>{};
+    +
+         {
+             std::lock_guard<std::mutex> tLock(mMutex);
+     
+
+   ...
+
+     
+             if (mSettings.mAnnounce)
+             {
+    -            announceLocked();
+    +            announceLocked(tBroadcasts);
+             }
+         }
+     
+
+   ...
+
+     
+         if (mSettings.mAnnounce)
+         {
+    -        mAnnounceTimer = mNetwork->startTimer(std::chrono::milliseconds(std::max<std::uint32_t>(mSettings.mAnnounceIntervalMs, 100)), [this]() {
+    +        mAnnounceTimer = mNetwork->startTimer(std::chrono::milliseconds(std::max<std::uint32_t>(mSettings.mAnnounceIntervalMs, 100)),
+    +                                              [this, tBroadcasts, tNextRefreshMs = nowMs() + kBroadcastRefreshMs]() mutable {
+    +            // Arayuz listesi Windows'ta uzun surebilir: kilit disinda ve seyrek okunur.
+    +            if (nowMs() >= tNextRefreshMs)
+    +            {
+    +                tBroadcasts    = mNetwork->broadcastAddresses();
+    +                tNextRefreshMs = nowMs() + kBroadcastRefreshMs;
+    +            }
+    +
+                 std::lock_guard<std::mutex> tLock(mMutex);
+     
+                 if (mRunning)
+                 {
+    -                announceLocked();
+    +                announceLocked(tBroadcasts);
+                 }
+             });
+         }
+
+   ...
+
+         pushEvent(std::move(tEvent));
+     }
+     
+    -void ServerImpl::announceLocked()
+    +void ServerImpl::announceLocked(const std::vector<std::uint32_t>& pBroadcasts)
+     {
+         ServerAnnounceMessage tAnnounce;
+         tAnnounce.mServerId    = mServerId;
+
+   ...
+
+     
+         mNetwork->sendDatagram(mAnnounceSocket, IpEndpoint{IpEndpoint::kBroadcast, mSettings.mDiscoveryPort}, tPayload);
+     
+    -    for (std::uint32_t tAddress : mNetwork->broadcastAddresses())
+    +    for (std::uint32_t tAddress : pBroadcasts)
+         {
+             mNetwork->sendDatagram(mAnnounceSocket, IpEndpoint{tAddress, mSettings.mDiscoveryPort}, tPayload);
+         }
+
+
+
+==============================================================================
+SORUN 8: Konsola log yazmak programı bekletebiliyor
+==============================================================================
+
+DURUM
+OLASI NEDEN. Kodda görüldü; en çok audio-client ve audio-probe'u etkiler.
+
+BELİRTİ
+Terminalde yazı seçilince ya da pencereye tıklanınca client duruyor, seçim
+kalkınca devam ediyor.
+
+NEDEN
+Windows konsolu metin seçilirken yazma işlemini bekletir. Log satırları,
+program kilitleri tutulurken doğrudan yazıldığı için öteki thread'ler de
+beklerdi. audio-manager'ın kendi konsolu yoktur, onda ihtimal düşüktür.
+
+ÇÖZÜM
+Satırlar kuyruğa alınır, ayrı bir thread yazar. Kuyruk 2000 satırla
+sınırlıdır, dolunca en eski satır atılır.
+
+KOD DEĞİŞİKLİĞİ
+
+--- DOSYA: shared/audio/common/logsink.h
+
+     #ifndef PRIME_XPLUGIN_SHARED_AUDIO_COMMON_LOGSINK_H
+     #define PRIME_XPLUGIN_SHARED_AUDIO_COMMON_LOGSINK_H
+     
+    +#include <condition_variable>
+    +#include <deque>
+     #include <mutex>
+    +#include <string>
+     #include <string_view>
+    +#include <thread>
+     
+     namespace prime::audio
+     {
+
+   ...
+
+         virtual void write(LogLevel pLevel, std::string_view pComponent, std::string_view pMessage) = 0;
+     };
+     
+    -// Zaman damgali satirlari stderr'e yazar.
+    +// Zaman damgali satirlari kendi thread'inde stderr'e yazar. Konsol beklerse (ornegin Windows'ta metin
+    +// secilirken) cagiran beklemez; kuyruk dolunca en eski satir atilir.
+     class ConsoleLogSink final : public ILogSink
+     {
+     public:
+         explicit ConsoleLogSink(LogLevel pMinimumLevel = LogLevel::eInfo);
+    +    ~ConsoleLogSink() override;
+    +
+    +    ConsoleLogSink(const ConsoleLogSink&)            = delete;
+    +    ConsoleLogSink& operator=(const ConsoleLogSink&) = delete;
+     
+         void write(LogLevel pLevel, std::string_view pComponent, std::string_view pMessage) override;
+     
+     private:
+    -    const LogLevel mMinimumLevel;
+    -    const bool     mColored;
+    -    std::mutex     mMutex;
+    +    void run();
+    +
+    +    const LogLevel          mMinimumLevel;
+    +    const bool              mColored;
+    +    std::mutex              mMutex;
+    +    std::condition_variable mSignal;
+    +    std::deque<std::string> mLines;
+    +    bool                    mStopping = false;
+    +    std::thread             mThread;
+     };
+     
+     class NullLogSink final : public ILogSink
+
+
+--- DOSYA: shared/audio/common/logsink.cpp
+
+     #include <cstdio>
+     #include <ctime>
+     #include <string>
+    +#include <utility>
+     
+     #include "audio/common/consoletext.h"
+     #include "audio/common/logsink.h"
+
+   ...
+
+     namespace
+     {
+     
+    +constexpr std::size_t kMaxPendingLines = 2000;
+    +
+     std::string formatNow()
+     {
+         using namespace std::chrono;
+
+   ...
+
+     ConsoleLogSink::ConsoleLogSink(LogLevel pMinimumLevel)
+         : mMinimumLevel(pMinimumLevel)
+         , mColored(consoleSupportsColor(stderr))
+    +    , mThread([this]() { run(); })
+     {
+     }
+     
+    +ConsoleLogSink::~ConsoleLogSink()
+    +{
+    +    {
+    +        std::lock_guard<std::mutex> tLock(mMutex);
+    +        mStopping = true;
+    +    }
+    +
+    +    mSignal.notify_all();
+    +    mThread.join();
+    +}
+    +
+     void ConsoleLogSink::write(LogLevel pLevel, std::string_view pComponent, std::string_view pMessage)
+     {
+         if (static_cast<int>(pLevel) < static_cast<int>(mMinimumLevel))
+
+   ...
+
+             return;
+         }
+     
+    -    const std::string tTime    = formatNow();
+    -    const std::string tHeading = headingOf(pLevel, pComponent, mColored);
+    +    std::string tLine = formatNow() + "  " + headingOf(pLevel, pComponent, mColored) + " ";
+    +    tLine.append(pMessage).push_back('\n');
+    +
+    +    {
+    +        std::lock_guard<std::mutex> tLock(mMutex);
+     
+    -    std::lock_guard<std::mutex> tLock(mMutex);
+    +        if (mLines.size() >= kMaxPendingLines)
+    +        {
+    +            mLines.pop_front();
+    +        }
+    +
+    +        mLines.push_back(std::move(tLine));
+    +    }
+     
+    -    std::fprintf(stderr, "%s  %s %.*s\n", tTime.c_str(), tHeading.c_str(), static_cast<int>(pMessage.size()), pMessage.data());
+    -    std::fflush(stderr);
+    +    mSignal.notify_one();
+    +}
+    +
+    +void ConsoleLogSink::run()
+    +{
+    +    std::unique_lock<std::mutex> tLock(mMutex);
+    +
+    +    while (true)
+    +    {
+    +        mSignal.wait(tLock, [this]() { return mStopping || !mLines.empty(); });
+    +
+    +        if (mLines.empty())
+    +        {
+    +            return;
+    +        }
+    +
+    +        std::deque<std::string> tLines;
+    +        tLines.swap(mLines);
+    +        tLock.unlock();
+    +
+    +        for (const std::string& tLine : tLines)
+    +        {
+    +            std::fwrite(tLine.data(), 1, tLine.size(), stderr);
+    +        }
+    +
+    +        std::fflush(stderr);
+    +        tLock.lock();
+    +    }
+     }
+     } // namespace prime::audio
+
+
+
+==============================================================================
+SORUN 9: Client kapanırken iki thread aynı değişkene dokunuyor
+==============================================================================
+
+DURUM
+AYRI HATA. ThreadSanitizer ile bulundu; donmanın nedeni değildir.
+
+BELİRTİ
+Görünen bir belirtisi yok. Kapanışta çok nadir, beklenmedik davranış riski.
+
+NEDEN
+cleanup() soketi kapatıp mAudioSocket'i sıfırlarken ses thread'i hâlâ
+çalışıyor ve aynı değişkeni kilitsiz okuyordu.
+
+ÇÖZÜM
+Önce ses thread'i durdurulur, soketler ondan sonra kapatılır.
+
+KOD DEĞİŞİKLİĞİ
+
+--- DOSYA: shared/audio/client/clientimpl.cpp
+
+     
+     void ClientImpl::cleanup()
+     {
+    +    // Ses thread'i soket kimligini kilitsiz okur: soketler kapanmadan once durur.
+    +    mAudioRunning.store(false);
+    +
+    +    if (mAudioThread.joinable())
+    +    {
+    +        mAudioThread.join();
+    +    }
+    +
+         if (mNetwork != nullptr)
+         {
+             if (mTickTimer != 0)
+
+   ...
+
+             mNetwork->stop();
+         }
+     
+    -    mAudioRunning.store(false);
+    -
+    -    if (mAudioThread.joinable())
+    -    {
+    -        mAudioThread.join();
+    -    }
+    -
+         {
+             std::lock_guard<std::mutex> tLock(mDeviceMutex);
+             mDeviceStop = true;
+
+
+
+==============================================================================
+BAKILDI, SORUN ÇIKMADI
+==============================================================================
+
+  Kilitlenme (deadlock)
+      ThreadSanitizer testlerinde kilit sırası hatası çıkmadı.
+  Bellek artışı
+      3 kullanıcı konuşurken 3 dakika boyunca 247 MB'ta sabit kaldı. Saatler
+      süren kullanım denenmedi.
+  Rastgele tıklama ve sürükleme
+      Düzeltilmiş programda yaklaşık 5 dakika; donma ya da çökme olmadı.
+  Panel yerleşiminin kendini tekrar tetiklemesi
+      Kod incelendi, sonsuz döngü bulunmadı.
+
+==============================================================================
+YİNE DONARSA
+==============================================================================
+
+  1. Programı kapatma.
+  2. Görev Yöneticisi > Ayrıntılar sekmesi > audio-manager.exe satırına sağ
+     tıkla > "Döküm dosyası oluştur". Bu dosya programın o anda tam nerede
+     beklediğini gösterir.
+  3. Donmadan hemen önce ne yaptığını ve kaç kişinin bağlı olduğunu not et.
